@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
-  mockInstances,
   mockMessages,
   normalizeWhatsAppJid,
   upsertInstanceChat,
 } from '@/lib/mock-data'
+import { findInstanceByCredentials } from '@/lib/instance-store'
 import { sendLiveWhatsAppMessage } from '@/lib/whatsapp-manager'
 
 export async function POST(
@@ -12,9 +12,7 @@ export async function POST(
   { params }: { params: Promise<{ idInstance: string; token: string }> }
 ) {
   const { idInstance, token } = await params
-  const instance = mockInstances.find(
-    (inst) => inst.id_instance === idInstance && inst.token === token
-  )
+  const instance = findInstanceByCredentials(idInstance, token)
 
   if (!instance) {
     return NextResponse.json({ error: 'Invalid instance ID or API token' }, { status: 401 })

@@ -10,6 +10,7 @@ const publicPrefixes = [
   '/api/health',
   '/api/webhooks',
   '/api/v1',
+  '/waInstance',
 ]
 
 function isValidSessionToken(token: string | undefined): boolean {

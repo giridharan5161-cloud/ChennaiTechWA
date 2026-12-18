@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getInstancesByUser, mockInstances, mockTariffs } from '@/lib/mock-data'
+import { loadInstancesFromDisk, saveInstancesToDisk } from '@/lib/instance-store'
 
 function resolveSiteOrigin(request: NextRequest): string {
   if (process.env.RENDER_EXTERNAL_URL) {
@@ -16,6 +17,7 @@ function resolveSiteOrigin(request: NextRequest): string {
 }
 
 export async function GET(request: NextRequest) {
+  loadInstancesFromDisk()
   const searchParams = request.nextUrl.searchParams
   const q = searchParams.get('q') || ''
   const status = searchParams.get('status') || ''
@@ -41,6 +43,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  loadInstancesFromDisk()
   try {
     const body = await request.json()
     const name = String(body.name || '').trim()
@@ -91,6 +94,7 @@ export async function POST(request: NextRequest) {
     }
 
     mockInstances.unshift(newInstance)
+    saveInstancesToDisk()
 
     return NextResponse.json({ instance: newInstance }, { status: 201 })
   } catch {

@@ -3,7 +3,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Smartphone, QrCode, MessageSquare, ListChecks, Clock, Users, Settings, Copy, Check, AlertCircle, Loader2, Wifi, WifiOff, Trash2, RotateCcw, LogOut, ExternalLink, Download, Upload, FileText, RefreshCw, MoreVertical, Search } from 'lucide-react'
+import { Smartphone, QrCode, MessageSquare, ListChecks, Clock, Users, Settings, Copy, Check, CheckCheck, AlertCircle, Loader2, Wifi, WifiOff, Trash2, RotateCcw, LogOut, ExternalLink, Download, Upload, FileText, RefreshCw, MoreVertical, Search, Send, ArrowLeft, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -368,16 +368,17 @@ function PhoneAuthForm({ instanceId }: { instanceId: string }) {
 }
 
 function TokenDisplay({ instance }: { instance: Instance }) {
-  const [copied, setCopied] = React.useState<'token' | 'id' | 'url' | null>(null)
+  const [copied, setCopied] = React.useState<'token' | 'id' | 'base' | 'url' | null>(null)
   const [origin, setOrigin] = React.useState('')
 
   React.useEffect(() => {
     setOrigin(window.location.origin)
   }, [])
 
-  const apiEndpoint = `${origin || 'https://your-host.example'}/api/v1/${instance.id_instance}/sendMessage/${instance.token}`
+  const baseApiUrl = origin || 'https://your-host.example'
+  const sendEndpoint = `${baseApiUrl}/waInstance${instance.id_instance}/sendMessage/${instance.token}`
 
-  const copyToClipboard = (text: string, type: 'token' | 'id' | 'url') => {
+  const copyToClipboard = (text: string, type: 'token' | 'id' | 'base' | 'url') => {
     navigator.clipboard.writeText(text)
     setCopied(type)
     setTimeout(() => setCopied(null), 2000)
@@ -391,10 +392,24 @@ function TokenDisplay({ instance }: { instance: Instance }) {
           API Credentials
         </CardTitle>
         <CardDescription>
-          API URL receives your outbound commands (to send messages). Webhook URL sends inbound WhatsApp events back to your server.
+          Use Base API URL, Instance ID, and Token in external GreenAPI integrations. Webhook URL sends inbound WhatsApp events back to your server.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="base-api-url">API URL (Base URL for GreenAPI Apps)</Label>
+          <div className="flex items-center gap-2">
+            <Input
+              id="base-api-url"
+              value={baseApiUrl}
+              readOnly
+              className="flex-1 bg-bg font-mono text-xs"
+            />
+            <Button variant="ghost" size="icon" onClick={() => copyToClipboard(baseApiUrl, 'base')}>
+              {copied === 'base' ? <Check className="h-4 w-4 text-success" /> : <Copy className="h-4 w-4" />}
+            </Button>
+          </div>
+        </div>
         <div className="space-y-1.5">
           <Label htmlFor="instance-id">Instance ID</Label>
           <div className="flex items-center gap-2">
@@ -425,15 +440,15 @@ function TokenDisplay({ instance }: { instance: Instance }) {
           </div>
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="api-url">API Endpoint URL (Send Message)</Label>
+          <Label htmlFor="api-url">Direct Send Message URL</Label>
           <div className="flex items-center gap-2">
             <Input
               id="api-url"
-              value={apiEndpoint}
+              value={sendEndpoint}
               readOnly
               className="flex-1 bg-bg font-mono text-xs"
             />
-            <Button variant="ghost" size="icon" onClick={() => copyToClipboard(apiEndpoint, 'url')}>
+            <Button variant="ghost" size="icon" onClick={() => copyToClipboard(sendEndpoint, 'url')}>
               {copied === 'url' ? <Check className="h-4 w-4 text-success" /> : <Copy className="h-4 w-4" />}
             </Button>
           </div>
@@ -441,7 +456,7 @@ function TokenDisplay({ instance }: { instance: Instance }) {
         <div className="rounded-lg border border-border bg-bg p-4 text-sm text-text-muted">
           <p className="font-medium mb-2">Example API call:</p>
           <pre className="font-mono text-xs overflow-x-auto p-2 bg-surface rounded">
-{`curl -X POST "${apiEndpoint}" \
+{`curl -X POST "${sendEndpoint}" \
   -H "Content-Type: application/json" \
   -d '{"chatId": "919876543210@s.whatsapp.net", "message": "Hello from API!"}'`}
           </pre>
@@ -802,13 +817,22 @@ export function InstanceDetailTabs({ instanceId }: { instanceId: string }) {
 }
 
 function ChatsTab({ instanceId }: { instanceId: string }) {
-  const router = useRouter()
   const [chats, setChats] = React.useState<Chat[]>([])
   const [loading, setLoading] = React.useState(true)
   const [refreshing, setRefreshing] = React.useState(false)
   const [searchQuery, setSearchQuery] = React.useState('')
+  const [showNewChat, setShowNewChat] = React.useState(false)
   const [newChatPhone, setNewChatPhone] = React.useState('')
   const [startingChat, setStartingChat] = React.useState(false)
+
+  const [selectedChatId, setSelectedChatId] = React.useState<string | null>(null)
+  const [mobileShowThread, setMobileShowThread] = React.useState(false)
+  const [messages, setMessages] = React.useState<Message[]>([])
+  const [loadingMessages, setLoadingMessages] = React.useState(false)
+  const [draft, setDraft] = React.useState('')
+  const [sending, setSending] = React.useState(false)
+  const [sendError, setSendError] = React.useState('')
+  const messagesEndRef = React.useRef<HTMLDivElement>(null)
 
   const fetchChats = React.useCallback(
     async (silent = false) => {
@@ -816,9 +840,13 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
       try {
         const res = await fetch(`/api/instances/${instanceId}/chats?q=${encodeURIComponent(searchQuery)}`)
         const data = await res.json()
-        setChats(data.chats || [])
+        const list: Chat[] = data.chats || []
+        setChats(list)
+        setSelectedChatId((prev) => prev || list[0]?.id || null)
       } catch {
-        setChats(getChatsByInstance(instanceId))
+        const fallback = getChatsByInstance(instanceId)
+        setChats(fallback)
+        setSelectedChatId((prev) => prev || fallback[0]?.id || null)
       } finally {
         setLoading(false)
         setRefreshing(false)
@@ -835,6 +863,46 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
     return () => clearInterval(interval)
   }, [fetchChats])
 
+  const selectedChat = React.useMemo(
+    () => chats.find((c) => c.id === selectedChatId) || null,
+    [chats, selectedChatId]
+  )
+
+  const fetchMessages = React.useCallback(
+    async (chatId: string, showSpinner = false) => {
+      if (showSpinner) setLoadingMessages(true)
+      try {
+        const res = await fetch(
+          `/api/instances/${instanceId}/chats/${encodeURIComponent(chatId)}/messages?limit=100`
+        )
+        const data = await res.json()
+        const list: Message[] = Array.isArray(data.messages) ? [...data.messages].reverse() : []
+        setMessages(list)
+      } catch {
+        setMessages(getMessagesByChat(chatId))
+      } finally {
+        if (showSpinner) setLoadingMessages(false)
+      }
+    },
+    [instanceId]
+  )
+
+  React.useEffect(() => {
+    if (!selectedChatId) {
+      setMessages([])
+      return
+    }
+    void fetchMessages(selectedChatId, true)
+    const interval = setInterval(() => {
+      void fetchMessages(selectedChatId, false)
+    }, 3000)
+    return () => clearInterval(interval)
+  }, [selectedChatId, fetchMessages])
+
+  React.useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages.length, selectedChatId])
+
   const handleStartChat = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newChatPhone.trim()) return
@@ -848,116 +916,371 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
       const data = await res.json()
       if (res.ok && data.chat?.id) {
         setNewChatPhone('')
-        router.push(`/dashboard/instances/${instanceId}/chats/${encodeURIComponent(data.chat.id)}`)
+        setShowNewChat(false)
+        await fetchChats(true)
+        setSelectedChatId(data.chat.id)
+        setMobileShowThread(true)
       }
     } finally {
       setStartingChat(false)
     }
   }
 
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!selectedChat || !draft.trim() || sending) return
+    setSendError('')
+    const text = draft.trim()
+    setDraft('')
+    setSending(true)
+
+    const tempId = `temp-${Date.now()}`
+    const now = new Date().toISOString()
+    const optimistic: Message = {
+      id: tempId,
+      instance_id: instanceId,
+      chat_id: selectedChat.id,
+      type: 'text',
+      direction: 'outgoing',
+      status: 'sending',
+      content: { body: text },
+      timestamp: now,
+      message_id_wa: null,
+      quoted_message_id: null,
+      media_url: null,
+      media_size: null,
+      media_mime_type: null,
+      error_message: null,
+      is_from_me: true,
+      created_at: now,
+      updated_at: now,
+    }
+    setMessages((prev) => [...prev, optimistic])
+
+    try {
+      const res = await fetch(
+        `/api/instances/${instanceId}/chats/${encodeURIComponent(selectedChat.id)}/messages`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: 'text', content: { body: text } }),
+        }
+      )
+      const data = await res.json()
+      if (res.ok) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempId
+              ? { ...m, id: data.message_id, status: data.status === 'sent' ? 'sent' : 'queued' }
+              : m
+          )
+        )
+        void fetchChats(true)
+      } else {
+        setSendError(data.error || 'Failed to send message')
+        setMessages((prev) =>
+          prev.map((m) => (m.id === tempId ? { ...m, status: 'failed' } : m))
+        )
+      }
+    } catch {
+      setSendError('Network error sending message')
+      setMessages((prev) =>
+        prev.map((m) => (m.id === tempId ? { ...m, status: 'failed' } : m))
+      )
+    } finally {
+      setSending(false)
+    }
+  }
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row gap-3 justify-between">
-        <div className="flex gap-2 flex-1 max-w-md">
-          <div className="relative flex-1">
+    <div className="rounded-xl border border-border bg-surface overflow-hidden grid grid-cols-1 md:grid-cols-[340px_1fr] h-[640px] shadow-sm">
+      {/* Left Sidebar: WhatsApp Chat List */}
+      <div
+        className={cn(
+          'flex flex-col border-r border-border bg-surface h-full min-h-0',
+          mobileShowThread ? 'hidden md:flex' : 'flex'
+        )}
+      >
+        <div className="p-3 border-b border-border bg-surface-hover/40 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <h2 className="font-semibold text-text">Chats</h2>
+              <Badge variant="neutral" size="sm">{chats.length}</Badge>
+            </div>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setShowNewChat((prev) => !prev)}
+                aria-label="New chat"
+                title="Start new chat"
+              >
+                <Plus className="h-4 w-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => void fetchChats()}
+                disabled={refreshing}
+                aria-label="Refresh chats"
+                title="Refresh chats"
+              >
+                <RefreshCw className={cn('h-4 w-4', refreshing && 'animate-spin')} />
+              </Button>
+            </div>
+          </div>
+
+          {showNewChat && (
+            <form onSubmit={handleStartChat} className="flex gap-1.5">
+              <Input
+                placeholder="Phone (+919876543210)"
+                value={newChatPhone}
+                onChange={(e) => setNewChatPhone(e.target.value)}
+                className="h-9 text-sm"
+                autoFocus
+              />
+              <Button type="submit" size="sm" loading={startingChat} disabled={!newChatPhone.trim()}>
+                Start
+              </Button>
+            </form>
+          )}
+
+          <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted" aria-hidden="true" />
             <Input
-              placeholder="Search chats…"
+              placeholder="Search or start new chat"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-10"
+              className="pl-9 h-9 bg-bg text-sm"
             />
           </div>
-          <Button variant="outline" size="icon" onClick={() => void fetchChats()} disabled={refreshing} aria-label="Refresh chats">
-            <RefreshCw className={cn('h-4 w-4', refreshing && 'animate-spin')} />
-          </Button>
         </div>
-        <form onSubmit={handleStartChat} className="flex gap-2">
-          <Input
-            placeholder="Start chat (+919876543210)"
-            value={newChatPhone}
-            onChange={(e) => setNewChatPhone(e.target.value)}
-            className="w-56"
-          />
-          <Button type="submit" loading={startingChat} disabled={!newChatPhone.trim()}>
-            Open Chat
-          </Button>
-        </form>
+
+        <div className="flex-1 overflow-y-auto divide-y divide-border/50">
+          {loading ? (
+            <div className="p-3 space-y-2.5">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <Skeleton key={i} className="h-14 w-full" />
+              ))}
+            </div>
+          ) : chats.length === 0 ? (
+            <div className="p-8 text-center">
+              <MessageSquare className="h-10 w-10 text-border mx-auto mb-3" aria-hidden="true" />
+              <p className="text-sm font-medium text-text">No chats yet</p>
+              <p className="text-xs text-text-muted mt-1">
+                Click + above to message any phone number, or wait for incoming WhatsApp messages.
+              </p>
+            </div>
+          ) : (
+            chats.map((chat) => {
+              const lastMsg = chat.last_message
+              const isSelected = chat.id === selectedChatId
+              const previewText = lastMsg
+                ? typeof lastMsg.content?.body === 'string' && lastMsg.content.body
+                  ? lastMsg.content.body
+                  : `${lastMsg.type} message`
+                : chat.jid
+              return (
+                <button
+                  key={chat.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedChatId(chat.id)
+                    setMobileShowThread(true)
+                  }}
+                  className={cn(
+                    'w-full text-left px-3.5 py-3 flex items-center gap-3 transition-colors hover:bg-surface-hover/70',
+                    isSelected && 'bg-accent/10 border-l-2 border-l-accent'
+                  )}
+                >
+                  <Avatar name={chat.name || chat.jid} size="md" />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-sm text-text truncate flex items-center gap-1.5">
+                        {chat.name || chat.jid}
+                        {chat.is_group && (
+                          <Badge variant="info" size="sm">Group</Badge>
+                        )}
+                      </span>
+                      <span className="text-[11px] text-text-muted shrink-0">
+                        {lastMsg ? formatRelativeTime(lastMsg.timestamp) : formatRelativeTime(chat.updated_at)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 mt-0.5">
+                      <p className="text-xs text-text-muted truncate flex items-center gap-1">
+                        {lastMsg?.is_from_me && (
+                          <CheckCheck className="h-3.5 w-3.5 text-accent shrink-0" />
+                        )}
+                        <span className="truncate">{previewText}</span>
+                      </p>
+                      {chat.unread_count > 0 && (
+                        <span className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-[#25D366] text-white text-[11px] font-semibold shrink-0">
+                          {chat.unread_count}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              )
+            })
+          )}
+        </div>
       </div>
-      {loading ? (
-        Array.from({ length: 5 }).map((_, i) => (
-          <Skeleton key={i} className="h-16 w-full" />
-        ))
-      ) : chats.length === 0 ? (
-        <Card className="py-12 text-center">
-          <MessageSquare className="h-12 w-12 text-border mx-auto mb-4" aria-hidden="true" />
-          <h3 className="text-lg font-medium text-text mb-1">No chats yet</h3>
-          <p className="text-text-muted">Start a conversation to see it here.</p>
-        </Card>
-      ) : (
-        <Card>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Chat</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead>Last Message</TableHead>
-                <TableHead>Unread</TableHead>
-                <TableHead className="w-32">Actions</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {chats.map((chat) => {
-                const lastMsg = chat.last_message
-                return (
-                  <TableRow key={chat.id}>
-                    <TableCell>
-                      <div className="flex items-center gap-3">
-                        <Avatar name={chat.name || 'Unknown'} size="md" />
-                        <div>
-                          <p className="font-medium text-text truncate max-w-xs">{chat.name || chat.jid}</p>
-                          <p className="text-xs text-text-muted font-mono">{chat.jid}</p>
-                        </div>
+
+      {/* Right Pane: Active WhatsApp Conversation */}
+      <div
+        className={cn(
+          'flex flex-col h-full min-h-0',
+          mobileShowThread ? 'flex' : 'hidden md:flex'
+        )}
+      >
+        {!selectedChat ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-bg/50">
+            <div className="h-16 w-16 rounded-full bg-[#25D366]/15 text-[#25D366] flex items-center justify-center mb-4">
+              <MessageSquare className="h-8 w-8" />
+            </div>
+            <h3 className="text-lg font-semibold text-text">ChennaiTechWA Web</h3>
+            <p className="text-sm text-text-muted max-w-sm mt-1">
+              Select a conversation from the left or click + to start chatting with a WhatsApp number.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Chat Header */}
+            <div className="px-4 py-2.5 border-b border-border bg-surface-hover/40 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="md:hidden shrink-0"
+                  onClick={() => setMobileShowThread(false)}
+                  aria-label="Back to chats"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </Button>
+                <Avatar name={selectedChat.name || selectedChat.jid} size="md" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-semibold text-sm text-text truncate">
+                      {selectedChat.name || selectedChat.jid}
+                    </h3>
+                    {selectedChat.is_group && (
+                      <Badge variant="info" size="sm">Group</Badge>
+                    )}
+                  </div>
+                  <p className="text-xs text-text-muted font-mono truncate">{selectedChat.jid}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => void fetchMessages(selectedChat.id, false)}
+                  aria-label="Reload messages"
+                  title="Reload messages"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  asChild
+                  aria-label="Open full chat window"
+                  title="Open full page"
+                >
+                  <Link href={`/dashboard/instances/${instanceId}/chats/${encodeURIComponent(selectedChat.id)}`}>
+                    <ExternalLink className="h-4 w-4" />
+                  </Link>
+                </Button>
+              </div>
+            </div>
+
+            {/* Messages Thread */}
+            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-2.5 bg-[#efeae2] dark:bg-[#0b141a]">
+              {loadingMessages && messages.length === 0 ? (
+                <div className="space-y-3 py-6">
+                  <Skeleton className="h-10 w-2/3" />
+                  <Skeleton className="h-10 w-1/2 ml-auto" />
+                  <Skeleton className="h-12 w-3/5" />
+                </div>
+              ) : messages.length === 0 ? (
+                <div className="h-full flex items-center justify-center">
+                  <span className="rounded-lg bg-white/85 dark:bg-[#202c33] px-4 py-2 text-xs text-text-muted shadow-sm">
+                    No messages yet in this chat. Send a message below!
+                  </span>
+                </div>
+              ) : (
+                messages.map((msg) => {
+                  const isOut = msg.direction === 'outgoing' || msg.is_from_me
+                  const bodyText =
+                    typeof msg.content?.body === 'string' && msg.content.body
+                      ? msg.content.body
+                      : typeof msg.content?.caption === 'string'
+                        ? msg.content.caption
+                        : `[${msg.type} message]`
+                  const timeLabel = new Date(msg.timestamp).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                  return (
+                    <div
+                      key={msg.id}
+                      className={cn(
+                        'flex flex-col max-w-[78%] rounded-xl px-3.5 py-2 shadow-sm text-sm',
+                        isOut
+                          ? 'ml-auto bg-[#d9fdd3] dark:bg-[#005c4b] text-slate-900 dark:text-slate-100 rounded-tr-xs'
+                          : 'mr-auto bg-white dark:bg-[#202c33] text-slate-900 dark:text-slate-100 rounded-tl-xs'
+                      )}
+                    >
+                      <p className="whitespace-pre-wrap break-words leading-relaxed">{bodyText}</p>
+                      <div className="flex items-center justify-end gap-1 mt-1 text-[10px] opacity-70">
+                        <span>{timeLabel}</span>
+                        {isOut && (
+                          msg.status === 'sending' ? (
+                            <Clock className="h-3 w-3" />
+                          ) : msg.status === 'failed' ? (
+                            <AlertCircle className="h-3 w-3 text-danger" />
+                          ) : msg.status === 'delivered' || msg.status === 'read' ? (
+                            <CheckCheck className={cn('h-3.5 w-3.5', msg.status === 'read' && 'text-sky-500')} />
+                          ) : (
+                            <Check className="h-3.5 w-3.5" />
+                          )
+                        )}
                       </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={chat.is_group ? 'info' : 'neutral'} size="sm">
-                        {chat.is_group ? 'Group' : 'Private'}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      {lastMsg ? (
-                        <div className="flex items-center gap-2">
-                          {messageTypeIcons[lastMsg.type] || messageTypeIcons.text}
-                          <span className="truncate max-w-xs">
-                            {lastMsg.type === 'text' ? lastMsg.content.body as string : `${lastMsg.type} message`}
-                          </span>
-                        </div>
-                      ) : (
-                        <span className="text-text-muted">No messages</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      {chat.unread_count > 0 ? (
-                        <Badge variant="success" size="sm">{chat.unread_count}</Badge>
-                      ) : (
-                        <span className="text-text-muted">—</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Button variant="ghost" size="icon" asChild aria-label={`Open chat with ${chat.name || chat.jid}`}>
-                        <Link href={`/dashboard/instances/${instanceId}/chats/${encodeURIComponent(chat.id)}`}>
-                          <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                        </Link>
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-        </Card>
-      )}
+                    </div>
+                  )
+                })
+              )}
+              <div ref={messagesEndRef} />
+            </div>
+
+            {/* Message Input Composer */}
+            <div className="p-3 border-t border-border bg-surface-hover/40 space-y-1.5">
+              {sendError && (
+                <p className="text-xs text-danger px-1">{sendError}</p>
+              )}
+              <form onSubmit={handleSend} className="flex items-center gap-2">
+                <Input
+                  placeholder="Type a message"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  className="flex-1 bg-bg"
+                  disabled={sending}
+                />
+                <Button
+                  type="submit"
+                  disabled={!draft.trim() || sending}
+                  loading={sending}
+                  className="bg-[#25D366] hover:bg-[#1fa855] text-white shrink-0"
+                  aria-label="Send message"
+                >
+                  <Send className="h-4 w-4" />
+                </Button>
+              </form>
+            </div>
+          </>
+        )}
+      </div>
     </div>
   )
 }

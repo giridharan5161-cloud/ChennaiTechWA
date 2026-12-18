@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getInstanceById, mockInstances } from '@/lib/mock-data'
+import { loadInstancesFromDisk, saveInstancesToDisk } from '@/lib/instance-store'
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  loadInstancesFromDisk()
   const { id } = await params
   const instance = getInstanceById(id)
 
@@ -21,6 +23,7 @@ export async function POST(
       token: newToken,
       updated_at: new Date().toISOString(),
     }
+    saveInstancesToDisk()
   }
 
   return NextResponse.json({ token: newToken })

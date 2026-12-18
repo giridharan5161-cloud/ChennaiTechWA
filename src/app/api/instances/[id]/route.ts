@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getInstanceById, mockInstances, mockTariffs } from '@/lib/mock-data'
+import { loadInstancesFromDisk, saveInstancesToDisk } from '@/lib/instance-store'
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  loadInstancesFromDisk()
   const { id } = await params
   const instance = getInstanceById(id)
 
@@ -19,6 +21,7 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  loadInstancesFromDisk()
   const { id } = await params
   const instanceIndex = mockInstances.findIndex((i) => i.id === id)
 
@@ -41,6 +44,7 @@ export async function PATCH(
     }
 
     mockInstances[instanceIndex] = updated
+    saveInstancesToDisk()
 
     return NextResponse.json({ instance: updated })
   } catch {
@@ -52,6 +56,7 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  loadInstancesFromDisk()
   const { id } = await params
   const instanceIndex = mockInstances.findIndex((i) => i.id === id)
 
@@ -60,6 +65,7 @@ export async function DELETE(
   }
 
   mockInstances.splice(instanceIndex, 1)
+  saveInstancesToDisk()
 
   return NextResponse.json({ success: true })
 }

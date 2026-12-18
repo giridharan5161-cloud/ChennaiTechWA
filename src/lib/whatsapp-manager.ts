@@ -17,6 +17,7 @@ import {
   normalizeWhatsAppJid,
   upsertInstanceChat,
 } from '@/lib/mock-data'
+import { loadInstancesFromDisk, saveInstancesToDisk } from '@/lib/instance-store'
 import type { Group, MessageType } from '@/types'
 
 interface LiveSessionEntry {
@@ -65,6 +66,7 @@ function updateMockInstance(
   instanceId: string,
   patch: Partial<(typeof mockInstances)[number]>
 ) {
+  loadInstancesFromDisk()
   const idx = mockInstances.findIndex((i) => i.id === instanceId)
   if (idx !== -1) {
     mockInstances[idx] = {
@@ -72,7 +74,24 @@ function updateMockInstance(
       ...patch,
       updated_at: new Date().toISOString(),
     }
+    saveInstancesToDisk()
   }
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+    promise.then(
+      (val) => {
+        clearTimeout(timer)
+        resolve(val)
+      },
+      (err) => {
+        clearTimeout(timer)
+        reject(err)
+      }
+    )
+  })
 }
 
 function extractMessageInfo(msg: {
@@ -149,10 +168,10 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
 
   let version: [number, number, number] = [2, 3000, 1027934701]
   try {
-    const latest = await fetchLatestBaileysVersion()
+    const latest = await withTimeout(fetchLatestBaileysVersion(), 4000, 'WhatsApp version check')
     if (latest?.version) version = latest.version
   } catch {
-    // fallback version when offline or fetch fails
+    // fallback version when offline or fetch times out
   }
 
   const sock = makeWASocket({
@@ -163,6 +182,8 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
     markOnlineOnConnect: false,
     syncFullHistory: false,
     qrTimeout: 30000,
+    connectTimeoutMs: 12000,
+    defaultQueryTimeoutMs: 12000,
   })
 
   entry.sock = sock
@@ -557,7 +578,11 @@ export async function syncLiveWhatsAppGroups(instanceId: string): Promise<Group[
   if (!sock) return []
 
   try {
-    const metadataMap = await sock.groupFetchAllParticipating()
+    const metadataMap = await withTimeout(
+      sock.groupFetchAllParticipating(),
+      10000,
+      'WhatsApp groups sync'
+    )
     const now = new Date().toISOString()
     const fetched: Group[] = []
 
@@ -651,16 +676,63 @@ export async function sendLiveWhatsAppMessage(
   instanceId: string,
   jid: string,
   text: string
-): Promise<{ sent: boolean; waMessageId?: string | null; jid?: string }> {
+): Promise<{ sent: boolean; waMessageId?: string | null; jid?: string; error?: string }> {
   const sock = await getOpenSocket(instanceId)
   if (!sock) {
-    return { sent: false, waMessageId: null }
+    return { sent: false, waMessageId: null, error: 'WhatsApp session is not connected' }
   }
   const targetJid = normalizeWhatsAppJid(jid)
   try {
-    const sent = await sock.sendMessage(targetJid, { text })
+    const sent = await withTimeout(
+      sock.sendMessage(targetJid, { text }),
+      12000,
+      'WhatsApp sendMessage'
+    )
     return { sent: true, waMessageId: sent?.key?.id || null, jid: targetJid }
-  } catch {
-    return { sent: false, waMessageId: null }
+  } catch (err) {
+    return {
+      sent: false,
+      waMessageId: null,
+      error: err instanceof Error ? err.message : 'Failed to send WhatsApp message',
+    }
+  }
+}
+
+export async function sendLiveWhatsAppFileByUrl(
+  instanceId: string,
+  jid: string,
+  fileUrl: string,
+  fileName?: string,
+  caption?: string
+): Promise<{ sent: boolean; waMessageId?: string | null; jid?: string; error?: string }> {
+  const sock = await getOpenSocket(instanceId)
+  if (!sock) {
+    return { sent: false, waMessageId: null, error: 'WhatsApp session is not connected' }
+  }
+  const targetJid = normalizeWhatsAppJid(jid)
+  const lower = fileUrl.toLowerCase()
+  try {
+    const payload = lower.match(/\.(png|jpe?g|webp|gif)(\?|$)/)
+      ? { image: { url: fileUrl }, caption }
+      : lower.match(/\.(mp4|mov|mkv)(\?|$)/)
+        ? { video: { url: fileUrl }, caption }
+        : {
+            document: { url: fileUrl },
+            fileName: fileName || 'document',
+            mimetype: 'application/octet-stream',
+            caption,
+          }
+    const sent = await withTimeout(
+      sock.sendMessage(targetJid, payload),
+      15000,
+      'WhatsApp sendFileByUrl'
+    )
+    return { sent: true, waMessageId: sent?.key?.id || null, jid: targetJid }
+  } catch (err) {
+    return {
+      sent: false,
+      waMessageId: null,
+      error: err instanceof Error ? err.message : 'Failed to send WhatsApp file',
+    }
   }
 }
