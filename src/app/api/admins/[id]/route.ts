@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getSessionUser, sanitizeUser } from '@/lib/auth'
+import { getSessionUserAsync, sanitizeUser } from '@/lib/auth'
 import { mockUsers } from '@/lib/mock-data'
+import { deleteUserFromDb, persistUser } from '@/lib/persistence'
 
 export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const currentUser = getSessionUser(request)
+  const currentUser = await getSessionUserAsync(request)
   if (!currentUser) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
@@ -39,6 +40,7 @@ export async function PATCH(
     }
 
     mockUsers[index] = updated
+    await persistUser(updated)
     return NextResponse.json({ admin: sanitizeUser(updated) })
   } catch {
     return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
@@ -49,7 +51,7 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const currentUser = getSessionUser(request)
+  const currentUser = await getSessionUserAsync(request)
   if (!currentUser) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
@@ -76,5 +78,6 @@ export async function DELETE(
   }
 
   mockUsers.splice(index, 1)
+  await deleteUserFromDb(id)
   return NextResponse.json({ success: true })
 }

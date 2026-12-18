@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getInstanceById, mockInstances, mockTariffs } from '@/lib/mock-data'
-import { loadInstancesFromDisk, saveInstancesToDisk } from '@/lib/instance-store'
+import { getInstanceById, mockInstances } from '@/lib/mock-data'
+import { deleteInstanceFromDb, ensureStoreHydrated, persistInstance } from '@/lib/persistence'
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  loadInstancesFromDisk()
+  await ensureStoreHydrated()
   const { id } = await params
   const instance = getInstanceById(id)
 
@@ -21,7 +21,7 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  loadInstancesFromDisk()
+  await ensureStoreHydrated()
   const { id } = await params
   const instanceIndex = mockInstances.findIndex((i) => i.id === id)
 
@@ -44,7 +44,7 @@ export async function PATCH(
     }
 
     mockInstances[instanceIndex] = updated
-    saveInstancesToDisk()
+    await persistInstance(updated)
 
     return NextResponse.json({ instance: updated })
   } catch {
@@ -56,7 +56,7 @@ export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  loadInstancesFromDisk()
+  await ensureStoreHydrated()
   const { id } = await params
   const instanceIndex = mockInstances.findIndex((i) => i.id === id)
 
@@ -65,7 +65,7 @@ export async function DELETE(
   }
 
   mockInstances.splice(instanceIndex, 1)
-  saveInstancesToDisk()
+  await deleteInstanceFromDb(id)
 
   return NextResponse.json({ success: true })
 }

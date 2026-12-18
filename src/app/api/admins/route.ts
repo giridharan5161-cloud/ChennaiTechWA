@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getSessionUser, sanitizeUser } from '@/lib/auth'
+import { getSessionUserAsync, sanitizeUser } from '@/lib/auth'
 import { mockUser, mockUsers } from '@/lib/mock-data'
+import { persistUser } from '@/lib/persistence'
 
 export async function GET(request: NextRequest) {
-  const currentUser = getSessionUser(request)
+  const currentUser = await getSessionUserAsync(request)
   if (!currentUser) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
@@ -16,7 +17,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const currentUser = getSessionUser(request)
+  const currentUser = await getSessionUserAsync(request)
   if (!currentUser) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
@@ -79,6 +80,7 @@ export async function POST(request: NextRequest) {
     }
 
     mockUsers.push(newAdmin)
+    await persistUser(newAdmin)
 
     return NextResponse.json({ admin: sanitizeUser(newAdmin) }, { status: 201 })
   } catch {

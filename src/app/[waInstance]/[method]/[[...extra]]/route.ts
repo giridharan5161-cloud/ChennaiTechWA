@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from 'next/server'
 import {
   getChatsByInstance,
   getGroupsByInstance,
+  mockInstances,
   mockMessages,
   mockWebhookQueue,
   normalizeWhatsAppJid,
   upsertInstanceChat,
 } from '@/lib/mock-data'
-import { findInstanceByCredentials } from '@/lib/instance-store'
+import { ensureStoreHydrated, persistChat, persistMessage } from '@/lib/persistence'
 import {
   sendLiveWhatsAppFileByUrl,
   sendLiveWhatsAppMessage,
@@ -18,20 +19,23 @@ type RouteParams = {
   params: Promise<{ waInstance: string; method: string; extra?: string[] }>
 }
 
-function resolveAuth(waInstance: string, extra?: string[]) {
+async function resolveAuth(waInstance: string, extra?: string[]) {
   if (!waInstance.startsWith('waInstance')) {
     return { validPrefix: false as const, instance: undefined, token: '', arg: '' }
   }
+  await ensureStoreHydrated()
   const idInstance = waInstance.slice('waInstance'.length)
   const token = extra?.[0] || ''
   const arg = extra?.[1] || ''
-  const instance = findInstanceByCredentials(idInstance, token)
+  const instance = mockInstances.find(
+    (inst) => inst.id_instance === idInstance && inst.token === token
+  )
   return { validPrefix: true as const, instance, token, arg }
 }
 
 export async function GET(request: NextRequest, { params }: RouteParams) {
   const { waInstance, method, extra } = await params
-  const auth = resolveAuth(waInstance, extra)
+  const auth = await resolveAuth(waInstance, extra)
   if (!auth.validPrefix) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   }
@@ -131,7 +135,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
 export async function POST(request: NextRequest, { params }: RouteParams) {
   const { waInstance, method, extra } = await params
-  const auth = resolveAuth(waInstance, extra)
+  const auth = await resolveAuth(waInstance, extra)
   if (!auth.validPrefix) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   }
@@ -165,13 +169,13 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
       })
 
       const msgId = `msg-${Date.now()}`
-      mockMessages.push({
+      const newMessage = {
         id: msgId,
         instance_id: instance.id,
         chat_id: chat.id,
-        type: 'text',
-        direction: 'outgoing',
-        status: live.sent ? 'sent' : 'queued',
+        type: 'text' as const,
+        direction: 'outgoing' as const,
+        status: live.sent ? ('sent' as const) : ('failed' as const),
         content: { body: messageText },
         timestamp: now,
         message_id_wa: live.waMessageId || null,
@@ -179,12 +183,25 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         media_url: null,
         media_size: null,
         media_mime_type: null,
-        error_message: live.sent ? null : live.error || null,
+        error_message: live.sent ? null : live.error || 'WhatsApp session is not connected',
         is_from_me: true,
         created_at: now,
         updated_at: now,
-      })
+      }
+      mockMessages.push(newMessage)
       chat.last_message_id = msgId
+      await Promise.all([persistMessage(newMessage), persistChat(chat)])
+
+      if (!live.sent) {
+        return NextResponse.json(
+          {
+            error: live.error || 'WhatsApp session is not connected',
+            idMessage: msgId,
+            status: 'failed',
+          },
+          { status: 503 }
+        )
+      }
 
       return NextResponse.json({
         idMessage: live.waMessageId || msgId,
@@ -283,7 +300,7 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
 
 export async function DELETE(_request: NextRequest, { params }: RouteParams) {
   const { waInstance, method, extra } = await params
-  const auth = resolveAuth(waInstance, extra)
+  const auth = await resolveAuth(waInstance, extra)
   if (!auth.validPrefix) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 })
   }

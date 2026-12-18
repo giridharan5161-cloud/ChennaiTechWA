@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getSessionUser } from '@/lib/auth'
+import { getSessionUserAsync } from '@/lib/auth'
 import { mockUsers } from '@/lib/mock-data'
+import { persistUser } from '@/lib/persistence'
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const currentUser = getSessionUser(request)
+  const currentUser = await getSessionUserAsync(request)
   if (!currentUser) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
@@ -39,11 +40,13 @@ export async function POST(
       }
     }
 
-    mockUsers[index] = {
+    const updated = {
       ...target,
       password: newPassword,
       updated_at: new Date().toISOString(),
     }
+    mockUsers[index] = updated
+    await persistUser(updated)
 
     return NextResponse.json({ success: true, message: 'Password updated successfully' })
   } catch {

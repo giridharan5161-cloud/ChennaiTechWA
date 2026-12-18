@@ -5,6 +5,7 @@ import {
   normalizeWhatsAppJid,
   upsertInstanceChat,
 } from '@/lib/mock-data'
+import { ensureStoreHydrated, persistChat } from '@/lib/persistence'
 
 function backfillChatsFromMessages(instanceId: string) {
   for (const msg of mockMessages) {
@@ -24,6 +25,7 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  await ensureStoreHydrated()
   const { id } = await params
   const searchParams = request.nextUrl.searchParams
   const q = searchParams.get('q') || ''
@@ -75,6 +77,7 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  await ensureStoreHydrated()
   const { id } = await params
   try {
     const body = await request.json()
@@ -87,6 +90,7 @@ export async function POST(
       jid: rawTarget,
       name: body.name ? String(body.name).trim() : undefined,
     })
+    await persistChat(chat)
     return NextResponse.json({ chat }, { status: 201 })
   } catch {
     return NextResponse.json({ error: 'Invalid request' }, { status: 400 })

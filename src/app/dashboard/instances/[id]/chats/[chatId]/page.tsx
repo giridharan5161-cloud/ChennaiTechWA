@@ -106,8 +106,10 @@ export default function ChatPage() {
   React.useEffect(() => {
     void fetchChatData()
     const interval = setInterval(() => {
-      void fetchChatData()
-    }, 3500)
+      if (document.visibilityState === 'visible') {
+        void fetchChatData()
+      }
+    }, 5000)
     return () => clearInterval(interval)
   }, [fetchChatData])
 
@@ -210,11 +212,20 @@ export default function ChatPage() {
       const data = await res.json()
       if (res.ok) {
         setMessages((prev) =>
-          prev.map((m) => (m.id === tempId ? { ...m, id: data.message_id, status: 'sent' } : m))
+          prev.map((m) =>
+            m.id === tempId
+              ? { ...m, id: data.message_id, status: data.status === 'sent' ? 'sent' : 'failed' }
+              : m
+          )
         )
       } else {
+        setComposerError(data.error || 'Failed to send message')
         setMessages((prev) =>
-          prev.map((m) => (m.id === tempId ? { ...m, status: 'failed', error_message: data.error || 'Failed to send' } : m))
+          prev.map((m) =>
+            m.id === tempId
+              ? { ...m, id: data.message_id || tempId, status: 'failed', error_message: data.error || 'Failed to send' }
+              : m
+          )
         )
       }
     } catch {

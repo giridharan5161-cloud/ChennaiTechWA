@@ -858,8 +858,10 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
   React.useEffect(() => {
     void fetchChats(true)
     const interval = setInterval(() => {
-      void fetchChats(true)
-    }, 5000)
+      if (document.visibilityState === 'visible') {
+        void fetchChats(true)
+      }
+    }, 10_000)
     return () => clearInterval(interval)
   }, [fetchChats])
 
@@ -887,6 +889,8 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
     [instanceId]
   )
 
+  const lastScrolledKeyRef = React.useRef('')
+
   React.useEffect(() => {
     if (!selectedChatId) {
       setMessages([])
@@ -894,14 +898,21 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
     }
     void fetchMessages(selectedChatId, true)
     const interval = setInterval(() => {
-      void fetchMessages(selectedChatId, false)
-    }, 3000)
+      if (document.visibilityState === 'visible') {
+        void fetchMessages(selectedChatId, false)
+      }
+    }, 5000)
     return () => clearInterval(interval)
   }, [selectedChatId, fetchMessages])
 
   React.useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages.length, selectedChatId])
+    const lastId = messages[messages.length - 1]?.id || ''
+    const scrollKey = `${selectedChatId || ''}:${messages.length}:${lastId}`
+    if (scrollKey !== lastScrolledKeyRef.current) {
+      lastScrolledKeyRef.current = scrollKey
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }
+  }, [messages, selectedChatId])
 
   const handleStartChat = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -971,15 +982,17 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
         setMessages((prev) =>
           prev.map((m) =>
             m.id === tempId
-              ? { ...m, id: data.message_id, status: data.status === 'sent' ? 'sent' : 'queued' }
+              ? { ...m, id: data.message_id, status: data.status === 'sent' ? 'sent' : 'failed' }
               : m
           )
         )
         void fetchChats(true)
       } else {
-        setSendError(data.error || 'Failed to send message')
+        setSendError(data.error || 'Failed to send WhatsApp message')
         setMessages((prev) =>
-          prev.map((m) => (m.id === tempId ? { ...m, status: 'failed' } : m))
+          prev.map((m) =>
+            m.id === tempId ? { ...m, id: data.message_id || tempId, status: 'failed' } : m
+          )
         )
       }
     } catch {
@@ -1639,8 +1652,11 @@ function GroupsTab({ instanceId }: { instanceId: string }) {
   const fetchGroups = React.useCallback(async (isRefresh = false) => {
     if (isRefresh) setSyncing(true)
     try {
+      const url = isRefresh
+        ? `/api/instances/${instanceId}/groups?refresh=1`
+        : `/api/instances/${instanceId}/groups`
       const [grpRes, chatRes] = await Promise.all([
-        fetch(`/api/instances/${instanceId}/groups`),
+        fetch(url),
         fetch(`/api/instances/${instanceId}/chats`),
       ])
       const grpData = await grpRes.json()

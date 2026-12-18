@@ -1,5 +1,6 @@
 import type { NextRequest } from 'next/server'
 import { mockUsers } from '@/lib/mock-data'
+import { ensureStoreHydrated } from '@/lib/persistence'
 
 export function getSessionUserId(request: NextRequest): string | null {
   const token = request.cookies.get('auth_token')?.value
@@ -15,6 +16,11 @@ export function getSessionUser(request: NextRequest) {
   const userId = getSessionUserId(request)
   if (!userId) return null
   return mockUsers.find((u) => u.id === userId) || null
+}
+
+export async function getSessionUserAsync(request: NextRequest) {
+  await ensureStoreHydrated()
+  return getSessionUser(request)
 }
 
 export function sanitizeUser<T extends { password?: string }>(user: T): Omit<T, 'password'> {

@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getSessionUser, sanitizeUser } from '@/lib/auth'
+import { getSessionUserAsync, sanitizeUser } from '@/lib/auth'
 import { mockUsers } from '@/lib/mock-data'
+import { persistUser } from '@/lib/persistence'
 
 export async function GET(request: NextRequest) {
-  const user = getSessionUser(request)
+  const user = await getSessionUserAsync(request)
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
@@ -11,7 +12,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  const user = getSessionUser(request)
+  const user = await getSessionUserAsync(request)
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
@@ -34,6 +35,7 @@ export async function PATCH(request: NextRequest) {
     }
 
     mockUsers[index] = updated
+    await persistUser(updated)
     return NextResponse.json({ user: sanitizeUser(updated) })
   } catch {
     return NextResponse.json({ error: 'Invalid request' }, { status: 400 })

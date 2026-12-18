@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getInstanceById, mockInstances } from '@/lib/mock-data'
+import { ensureStoreHydrated } from '@/lib/persistence'
 import { getLiveInstanceQr } from '@/lib/whatsapp-manager'
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  await ensureStoreHydrated()
   const { id } = await params
   const instance = getInstanceById(id)
 

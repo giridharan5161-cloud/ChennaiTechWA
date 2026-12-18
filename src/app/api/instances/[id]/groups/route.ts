@@ -1,18 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getGroupsByInstance, mockChats, mockGroups } from '@/lib/mock-data'
+import { ensureStoreHydrated, persistGroup } from '@/lib/persistence'
 import { createLiveWhatsAppGroup, syncLiveWhatsAppGroups } from '@/lib/whatsapp-manager'
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  await ensureStoreHydrated()
   const { id } = await params
   const searchParams = request.nextUrl.searchParams
   const page = parseInt(searchParams.get('page') || '1')
+  const force = searchParams.get('refresh') === '1'
   const limit = 50
 
   try {
-    await syncLiveWhatsAppGroups(id)
+    await syncLiveWhatsAppGroups(id, { force })
   } catch {
     // fallback to cached groups if live socket is not active
   }
@@ -73,6 +76,7 @@ export async function POST(
     }
 
     mockGroups.push(newGroup)
+    await persistGroup(newGroup)
 
     return NextResponse.json({ group: newGroup }, { status: 201 })
   } catch {

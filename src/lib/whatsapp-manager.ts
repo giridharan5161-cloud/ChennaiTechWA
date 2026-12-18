@@ -17,7 +17,20 @@ import {
   normalizeWhatsAppJid,
   upsertInstanceChat,
 } from '@/lib/mock-data'
-import { loadInstancesFromDisk, saveInstancesToDisk } from '@/lib/instance-store'
+import { isDatabaseEnabled } from '@/lib/db'
+import {
+  clearPostgresAuthState,
+  hasPostgresAuthCreds,
+  usePostgresAuthState,
+} from '@/lib/baileys-pg-auth'
+import {
+  ensureStoreHydrated,
+  persistChat,
+  persistGroup,
+  persistInstance,
+  persistMessage,
+  persistWebhookItem,
+} from '@/lib/persistence'
 import type { Group, MessageType } from '@/types'
 
 interface LiveSessionEntry {
@@ -29,6 +42,8 @@ interface LiveSessionEntry {
   status: 'disconnected' | 'connecting' | 'qr' | 'open' | 'error'
   lastError: string | null
   waiters: Array<(result: QrWaitResult) => void>
+  openWaiters: Array<(sock: WASocket | null) => void>
+  reconnectAttempts: number
 }
 
 export interface QrWaitResult {
@@ -52,29 +67,57 @@ const silentLogger = {
 
 const globalForWa = globalThis as typeof globalThis & {
   __chennaiTechWaSessions?: Map<string, LiveSessionEntry>
+  __chennaiTechWaGroupSyncAt?: Map<string, number>
 }
 
 const sessions: Map<string, LiveSessionEntry> =
   globalForWa.__chennaiTechWaSessions ??
   (globalForWa.__chennaiTechWaSessions = new Map())
 
+const groupSyncTimestamps: Map<string, number> =
+  globalForWa.__chennaiTechWaGroupSyncAt ??
+  (globalForWa.__chennaiTechWaGroupSyncAt = new Map())
+
 function getSessionDir(instanceId: string): string {
   return path.join(process.cwd(), '.wa-sessions', instanceId.replace(/[^a-zA-Z0-9_-]/g, '_'))
+}
+
+async function hasSavedAuth(instanceId: string): Promise<boolean> {
+  if (isDatabaseEnabled() && (await hasPostgresAuthCreds(instanceId))) {
+    return true
+  }
+  return fs.existsSync(path.join(getSessionDir(instanceId), 'creds.json'))
+}
+
+function resolvePreferredJid(key: { remoteJid?: string | null; remoteJidAlt?: string | null }): string {
+  const remoteJid = key.remoteJid || ''
+  const remoteJidAlt = key.remoteJidAlt || ''
+  if (remoteJid.endsWith('@lid') && remoteJidAlt.endsWith('@s.whatsapp.net')) {
+    return remoteJidAlt
+  }
+  return remoteJid
 }
 
 function updateMockInstance(
   instanceId: string,
   patch: Partial<(typeof mockInstances)[number]>
 ) {
-  loadInstancesFromDisk()
   const idx = mockInstances.findIndex((i) => i.id === instanceId)
   if (idx !== -1) {
-    mockInstances[idx] = {
+    const updated = {
       ...mockInstances[idx],
       ...patch,
       updated_at: new Date().toISOString(),
     }
-    saveInstancesToDisk()
+    mockInstances[idx] = updated
+    void persistInstance(updated)
+  }
+}
+
+function notifyOpenWaiters(entry: LiveSessionEntry, sock: WASocket | null) {
+  const list = entry.openWaiters.splice(0, entry.openWaiters.length)
+  for (const resolve of list) {
+    resolve(sock)
   }
 }
 
@@ -158,13 +201,18 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
     status: 'connecting',
     lastError: null,
     waiters: existing?.waiters || [],
+    openWaiters: existing?.openWaiters || [],
+    reconnectAttempts: existing?.reconnectAttempts || 0,
   }
   sessions.set(instanceId, entry)
 
   const sessionDir = getSessionDir(instanceId)
-  fs.mkdirSync(sessionDir, { recursive: true })
-
-  const { state, saveCreds } = await useMultiFileAuthState(sessionDir)
+  const { state, saveCreds } = isDatabaseEnabled()
+    ? await usePostgresAuthState(instanceId)
+    : await (async () => {
+        fs.mkdirSync(sessionDir, { recursive: true })
+        return useMultiFileAuthState(sessionDir)
+      })()
 
   let version: [number, number, number] = [2, 3000, 1027934701]
   try {
@@ -231,6 +279,7 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
       entry.qrDataUrl = null
       entry.qrExpiresAt = null
       entry.lastError = null
+      entry.reconnectAttempts = 0
 
       const rawId = sock.user?.id || ''
       const phoneDigits = rawId.split(':')[0]?.split('@')[0] || ''
@@ -247,7 +296,8 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
       })
 
       notifyWaiters(entry, { ok: true, connected: true })
-      void syncLiveWhatsAppGroups(instanceId)
+      notifyOpenWaiters(entry, sock)
+      void syncLiveWhatsAppGroups(instanceId, { force: true })
     }
 
     if (connection === 'close') {
@@ -266,10 +316,12 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
 
       if (statusCode === DisconnectReason.loggedOut) {
         fs.rmSync(sessionDir, { recursive: true, force: true })
+        await clearPostgresAuthState(instanceId)
         entry.status = 'disconnected'
         entry.qrString = null
         entry.qrDataUrl = null
         entry.qrExpiresAt = null
+        entry.reconnectAttempts = 0
         updateMockInstance(instanceId, {
           status: 'unauthorized',
           qr_code: null,
@@ -279,6 +331,7 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
           last_status_check: new Date().toISOString(),
         })
         notifyWaiters(entry, { ok: false, error: 'Session logged out. Click Refresh QR to pair again.' })
+        notifyOpenWaiters(entry, null)
         return
       }
 
@@ -288,17 +341,31 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
         ok: false,
         error: `WhatsApp connection unavailable (${errorMsg}). Click Refresh QR to retry.`,
       })
+      notifyOpenWaiters(entry, null)
+
+      // Auto-reconnect transient drops if credentials exist
+      if (entry.reconnectAttempts < 5 && (await hasSavedAuth(instanceId))) {
+        entry.reconnectAttempts += 1
+        const delayMs = Math.min(15000, entry.reconnectAttempts * 2500)
+        setTimeout(() => {
+          const current = sessions.get(instanceId)
+          if (current === entry && current.status !== 'open') {
+            void startSocket(instanceId)
+          }
+        }, delayMs)
+      }
     }
   })
 
   sock.ev.on('chats.upsert', (chats) => {
     for (const c of chats) {
       if (!c.id || c.id === 'status@broadcast') continue
-      upsertInstanceChat({
+      const chat = upsertInstanceChat({
         instanceId,
         jid: c.id,
         name: c.name || undefined,
       })
+      void persistChat(chat)
     }
   })
 
@@ -312,6 +379,7 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
         )
         if (existing) {
           existing.name = displayName
+          void persistChat(existing)
         }
       }
     }
@@ -320,14 +388,15 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
   sock.ev.on('messaging-history.set', ({ chats, messages }) => {
     for (const c of chats) {
       if (!c.id || c.id === 'status@broadcast') continue
-      upsertInstanceChat({
+      const chat = upsertInstanceChat({
         instanceId,
         jid: c.id,
         name: c.name || undefined,
       })
+      void persistChat(chat)
     }
     for (const msg of messages) {
-      const remoteJid = msg.key?.remoteJid
+      const remoteJid = resolvePreferredJid(msg.key as { remoteJid?: string | null; remoteJidAlt?: string | null })
       if (!msg.key?.id || !remoteJid || remoteJid === 'status@broadcast') continue
       const msgId = `msg-${msg.key.id}`
       if (mockMessages.some((m) => m.id === msgId)) continue
@@ -336,20 +405,20 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
       const ts = msg.messageTimestamp
         ? new Date(Number(msg.messageTimestamp) * 1000).toISOString()
         : new Date().toISOString()
-      upsertInstanceChat({
+      const chat = upsertInstanceChat({
         instanceId,
         jid: remoteJid,
         name: msg.pushName || undefined,
         lastMessageId: msgId,
         updatedAt: ts,
       })
-      mockMessages.push({
+      const storedMsg = {
         id: msgId,
         instance_id: instanceId,
-        chat_id: remoteJid,
+        chat_id: chat.id,
         type,
-        direction: msg.key.fromMe ? 'outgoing' : 'incoming',
-        status: 'delivered',
+        direction: msg.key.fromMe ? ('outgoing' as const) : ('incoming' as const),
+        status: 'delivered' as const,
         content: { body },
         timestamp: ts,
         message_id_wa: msg.key.id,
@@ -361,14 +430,17 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
         is_from_me: Boolean(msg.key.fromMe),
         created_at: ts,
         updated_at: ts,
-      })
+      }
+      mockMessages.push(storedMsg)
+      void persistChat(chat)
+      void persistMessage(storedMsg)
     }
   })
 
   sock.ev.on('messages.upsert', async ({ messages }) => {
     const inst = mockInstances.find((i) => i.id === instanceId)
     for (const msg of messages) {
-      const remoteJid = msg.key?.remoteJid
+      const remoteJid = resolvePreferredJid(msg.key as { remoteJid?: string | null; remoteJidAlt?: string | null })
       if (!msg.key?.id || !remoteJid || remoteJid === 'status@broadcast') continue
 
       const { type, body: text } = extractMessageInfo(msg as { message?: Record<string, any> | null })
@@ -383,15 +455,16 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
         incrementUnread: !msg.key.fromMe,
         updatedAt: now,
       })
+      void persistChat(chat)
 
       if (text && !mockMessages.some((m) => m.id === msgId)) {
-        mockMessages.push({
+        const storedMsg = {
           id: msgId,
           instance_id: instanceId,
           chat_id: chat.id,
           type,
-          direction: msg.key.fromMe ? 'outgoing' : 'incoming',
-          status: 'delivered',
+          direction: msg.key.fromMe ? ('outgoing' as const) : ('incoming' as const),
+          status: 'delivered' as const,
           content: { body: text },
           timestamp: now,
           message_id_wa: msg.key.id,
@@ -403,7 +476,9 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
           is_from_me: Boolean(msg.key.fromMe),
           created_at: now,
           updated_at: now,
-        })
+        }
+        mockMessages.push(storedMsg)
+        void persistMessage(storedMsg)
       }
 
       if (inst?.webhook_url && inst.webhook_type === 'http') {
@@ -415,7 +490,7 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
           text,
           timestamp: now,
         }
-        mockWebhookQueue.unshift({
+        const whItem = {
           id: `whq-${Date.now()}`,
           instance_id: instanceId,
           notification_type: payload.typeWebhook,
@@ -423,11 +498,13 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
           received_at: now,
           processed_at: now,
           retry_count: 0,
-          status: 'done',
+          status: 'done' as const,
           error_message: null,
           created_at: now,
           updated_at: now,
-        })
+        }
+        mockWebhookQueue.unshift(whItem)
+        void persistWebhookItem(whItem)
       }
     }
   })
@@ -439,6 +516,7 @@ export async function getLiveInstanceQr(
   instanceId: string,
   options: { forceRefresh?: boolean } = {}
 ): Promise<QrWaitResult> {
+  await ensureStoreHydrated()
   const existing = sessions.get(instanceId)
 
   if (!options.forceRefresh && existing) {
@@ -470,6 +548,7 @@ export async function getLiveInstanceQr(
     const inst = mockInstances.find((i) => i.id === instanceId)
     if (inst?.status !== 'authorized') {
       fs.rmSync(getSessionDir(instanceId), { recursive: true, force: true })
+      await clearPostgresAuthState(instanceId)
     }
   }
 
@@ -549,31 +628,57 @@ export async function disconnectLiveSession(instanceId: string): Promise<void> {
   }
   sessions.delete(instanceId)
   fs.rmSync(getSessionDir(instanceId), { recursive: true, force: true })
+  await clearPostgresAuthState(instanceId)
 }
 
 export async function rebootLiveSession(instanceId: string): Promise<QrWaitResult> {
   return getLiveInstanceQr(instanceId, { forceRefresh: true })
 }
 
+async function waitForEntryOpen(entry: LiveSessionEntry, timeoutMs = 6000): Promise<WASocket | null> {
+  if (entry.sock && entry.status === 'open') return entry.sock
+  return new Promise<WASocket | null>((resolve) => {
+    const timer = setTimeout(() => {
+      const idx = entry.openWaiters.indexOf(onOpen)
+      if (idx !== -1) entry.openWaiters.splice(idx, 1)
+      resolve(entry.sock && entry.status === 'open' ? entry.sock : null)
+    }, timeoutMs)
+    const onOpen = (sock: WASocket | null) => {
+      clearTimeout(timer)
+      resolve(sock)
+    }
+    entry.openWaiters.push(onOpen)
+  })
+}
+
 async function getOpenSocket(instanceId: string): Promise<WASocket | null> {
+  await ensureStoreHydrated()
   let entry = sessions.get(instanceId)
   if (entry?.sock && entry.status === 'open') {
     return entry.sock
   }
 
-  const credsPath = path.join(getSessionDir(instanceId), 'creds.json')
-  if (!entry && fs.existsSync(credsPath)) {
+  if (entry && entry.status === 'connecting') {
+    return waitForEntryOpen(entry, 5000)
+  }
+
+  if (await hasSavedAuth(instanceId)) {
     entry = await startSocket(instanceId)
-    await new Promise((r) => setTimeout(r, 2500))
-    if (entry.sock && entry.status === 'open') {
-      return entry.sock
-    }
+    return waitForEntryOpen(entry, 6000)
   }
 
   return null
 }
 
-export async function syncLiveWhatsAppGroups(instanceId: string): Promise<Group[]> {
+export async function syncLiveWhatsAppGroups(
+  instanceId: string,
+  options: { force?: boolean } = {}
+): Promise<Group[]> {
+  const lastSync = groupSyncTimestamps.get(instanceId) || 0
+  if (!options.force && Date.now() - lastSync < 60_000) {
+    return mockGroups.filter((g) => g.instance_id === instanceId)
+  }
+
   const sock = await getOpenSocket(instanceId)
   if (!sock) return []
 
@@ -583,6 +688,7 @@ export async function syncLiveWhatsAppGroups(instanceId: string): Promise<Group[
       10000,
       'WhatsApp groups sync'
     )
+    groupSyncTimestamps.set(instanceId, Date.now())
     const now = new Date().toISOString()
     const fetched: Group[] = []
 
@@ -618,13 +724,15 @@ export async function syncLiveWhatsAppGroups(instanceId: string): Promise<Group[
       } else {
         mockGroups.unshift(groupObj)
       }
+      void persistGroup(groupObj)
 
-      upsertInstanceChat({
+      const chat = upsertInstanceChat({
         instanceId,
         jid: meta.id,
         name: groupObj.name,
         updatedAt: now,
       })
+      void persistChat(chat)
 
       fetched.push(groupObj)
     }
@@ -666,6 +774,7 @@ export async function createLiveWhatsAppGroup(
       updated_at: now,
     }
     mockGroups.unshift(groupObj)
+    void persistGroup(groupObj)
     return groupObj
   } catch {
     return null
@@ -679,9 +788,28 @@ export async function sendLiveWhatsAppMessage(
 ): Promise<{ sent: boolean; waMessageId?: string | null; jid?: string; error?: string }> {
   const sock = await getOpenSocket(instanceId)
   if (!sock) {
-    return { sent: false, waMessageId: null, error: 'WhatsApp session is not connected' }
+    return { sent: false, waMessageId: null, error: 'WhatsApp session is not connected. Re-scan QR or wait for reconnect.' }
   }
-  const targetJid = normalizeWhatsAppJid(jid)
+  let targetJid = normalizeWhatsAppJid(jid)
+  if (targetJid.endsWith('@s.whatsapp.net')) {
+    try {
+      const digits = targetJid.split('@')[0]
+      const check = await withTimeout(sock.onWhatsApp(digits), 4000, 'WhatsApp number check')
+      const hit = check?.[0]
+      if (hit && hit.exists === false) {
+        return {
+          sent: false,
+          waMessageId: null,
+          error: `Number +${digits} is not registered on WhatsApp`,
+        }
+      }
+      if (hit?.jid) {
+        targetJid = hit.jid
+      }
+    } catch {
+      // proceed with normalized JID if onWhatsApp lookup times out
+    }
+  }
   try {
     const sent = await withTimeout(
       sock.sendMessage(targetJid, { text }),

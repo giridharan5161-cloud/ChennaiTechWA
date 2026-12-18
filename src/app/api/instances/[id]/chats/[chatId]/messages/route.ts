@@ -5,6 +5,7 @@ import {
   normalizeWhatsAppJid,
   upsertInstanceChat,
 } from '@/lib/mock-data'
+import { ensureStoreHydrated, persistChat, persistMessage } from '@/lib/persistence'
 import { sendLiveWhatsAppMessage } from '@/lib/whatsapp-manager'
 
 function findChatForParam(instanceId: string, decodedChatId: string) {
@@ -36,6 +37,7 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string; chatId: string }> }
 ) {
+  await ensureStoreHydrated()
   const { id: instanceId, chatId } = await params
   const decodedChatId = decodeURIComponent(chatId)
   const searchParams = request.nextUrl.searchParams
@@ -62,6 +64,7 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string; chatId: string }> }
 ) {
+  await ensureStoreHydrated()
   const { id: instanceId, chatId } = await params
   const decodedChatId = decodeURIComponent(chatId)
 
@@ -79,13 +82,18 @@ export async function POST(
       upsertInstanceChat({ instanceId, jid: decodedChatId })
 
     let waMessageId: string | null = null
-    let status: 'queued' | 'sent' = 'queued'
+    let status: 'sent' | 'failed' | 'queued' = 'queued'
+    let sendError: string | null = null
+
     if ((!type || type === 'text') && content?.body) {
       const targetJid = chat.jid || normalizeWhatsAppJid(decodedChatId)
       const live = await sendLiveWhatsAppMessage(instanceId, targetJid, String(content.body))
       if (live.sent) {
         waMessageId = live.waMessageId || null
         status = 'sent'
+      } else {
+        status = 'failed'
+        sendError = live.error || 'WhatsApp session is not connected. Re-scan QR first.'
       }
     }
 
@@ -104,7 +112,7 @@ export async function POST(
       media_url: media_url || null,
       media_size: media_size ?? null,
       media_mime_type: media_mime_type ?? null,
-      error_message: null,
+      error_message: sendError,
       is_from_me: true,
       created_at: now,
       updated_at: now,
@@ -113,6 +121,14 @@ export async function POST(
     mockMessages.push(newMessage)
     chat.last_message_id = newMessage.id
     chat.updated_at = now
+    await Promise.all([persistMessage(newMessage), persistChat(chat)])
+
+    if (status === 'failed') {
+      return NextResponse.json(
+        { message_id: newMessage.id, status: 'failed', error: sendError },
+        { status: 503 }
+      )
+    }
 
     return NextResponse.json({ message_id: newMessage.id, status }, { status: 201 })
   } catch {

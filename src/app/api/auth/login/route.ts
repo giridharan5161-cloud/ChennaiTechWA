@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { mockUsers } from '@/lib/mock-data'
+import { ensureStoreHydrated } from '@/lib/persistence'
 
 export async function POST(request: NextRequest) {
+  await ensureStoreHydrated()
   try {
     const body = await request.json()
     const { email, password } = body

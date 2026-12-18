@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { mockUser, mockUsers } from '@/lib/mock-data'
+import { ensureStoreHydrated, persistUser } from '@/lib/persistence'
 
 export async function POST(request: NextRequest) {
+  await ensureStoreHydrated()
   try {
     const body = await request.json()
     const { name, email, password } = body
@@ -36,7 +38,9 @@ export async function POST(request: NextRequest) {
       updated_at: now,
     }
 
-    mockUsers.push({ ...newUser, password: String(password) })
+    const createdUser = { ...newUser, password: String(password) }
+    mockUsers.push(createdUser)
+    await persistUser(createdUser)
 
     const isHttps =
       request.nextUrl.protocol === 'https:' ||
