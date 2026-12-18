@@ -21,6 +21,7 @@ import { Avatar } from '@/components/ui/avatar'
 import { ToastProvider, ToastViewport, Toast, ToastTitle, ToastDescription } from '@/components/ui/toast'
 import { cn, formatRelativeTime, formatDateTime, truncate, getInitials } from '@/lib/utils'
 import { mockInstances, mockTariffs, getInstanceById, getChatsByInstance, getMessagesByChat, getGroupsByInstance, getWebhookQueueByInstance, getOutgoingQueueByInstance, getInvoicesByUser, getSubscriptionByInstance, getUsageByInstance } from '@/lib/mock-data'
+import { getClientCache, setClientCache } from '@/lib/client-cache'
 import { Instance, InstanceStatus, Tariff, Chat, Message, Group, WebhookQueueItem, OutgoingQueueItem } from '@/types'
 
 const statusConfig: Record<InstanceStatus, { label: string; variant: 'default' | 'success' | 'warning' | 'danger' | 'info'; icon: React.ReactNode }> = {
@@ -662,8 +663,9 @@ function WebhookSettings({ instance }: { instance: Instance }) {
 
 export function InstanceDetailTabs({ instanceId }: { instanceId: string }) {
   const router = useRouter()
-  const [instance, setInstance] = React.useState<Instance | null>(null)
-  const [loading, setLoading] = React.useState(true)
+  const cachedInstance = getClientCache<Instance>(`instance:${instanceId}`)
+  const [instance, setInstance] = React.useState<Instance | null>(cachedInstance || null)
+  const [loading, setLoading] = React.useState(!cachedInstance)
   const [activeTab, setActiveTab] = React.useState<'overview' | 'chats' | 'journals' | 'queue' | 'groups' | 'settings'>('overview')
 
   React.useEffect(() => {
@@ -678,16 +680,33 @@ export function InstanceDetailTabs({ instanceId }: { instanceId: string }) {
       try {
         const res = await fetch(`/api/instances/${instanceId}`)
         const data = await res.json()
-        if (res.ok) {
+        if (res.ok && data.instance) {
           setInstance(data.instance)
+          setClientCache(`instance:${instanceId}`, data.instance)
+        } else if (res.status === 404) {
+          setInstance(null)
         }
       } catch {
-        setInstance(getInstanceById(instanceId) || null)
+        setInstance((prev) => prev || getInstanceById(instanceId) || null)
       } finally {
         setLoading(false)
       }
     }
-    fetchInstance()
+    void fetchInstance()
+
+    // Silently prefetch chats & groups so tab switching feels instant
+    fetch(`/api/instances/${instanceId}/chats`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d.chats)) setClientCache(`chats:${instanceId}`, d.chats)
+      })
+      .catch(() => {})
+    fetch(`/api/instances/${instanceId}/groups`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d.groups)) setClientCache(`groups:${instanceId}`, d.groups)
+      })
+      .catch(() => {})
   }, [instanceId])
 
   if (loading) {
@@ -817,15 +836,16 @@ export function InstanceDetailTabs({ instanceId }: { instanceId: string }) {
 }
 
 function ChatsTab({ instanceId }: { instanceId: string }) {
-  const [chats, setChats] = React.useState<Chat[]>([])
-  const [loading, setLoading] = React.useState(true)
+  const cachedChats = getClientCache<Chat[]>(`chats:${instanceId}`)
+  const [chats, setChats] = React.useState<Chat[]>(cachedChats || [])
+  const [loading, setLoading] = React.useState(!cachedChats)
   const [refreshing, setRefreshing] = React.useState(false)
   const [searchQuery, setSearchQuery] = React.useState('')
   const [showNewChat, setShowNewChat] = React.useState(false)
   const [newChatPhone, setNewChatPhone] = React.useState('')
   const [startingChat, setStartingChat] = React.useState(false)
 
-  const [selectedChatId, setSelectedChatId] = React.useState<string | null>(null)
+  const [selectedChatId, setSelectedChatId] = React.useState<string | null>(cachedChats?.[0]?.id || null)
   const [mobileShowThread, setMobileShowThread] = React.useState(false)
   const [messages, setMessages] = React.useState<Message[]>([])
   const [loadingMessages, setLoadingMessages] = React.useState(false)
@@ -842,6 +862,7 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
         const data = await res.json()
         const list: Chat[] = data.chats || []
         setChats(list)
+        if (!searchQuery) setClientCache(`chats:${instanceId}`, list)
         setSelectedChatId((prev) => prev || list[0]?.id || null)
       } catch {
         const fallback = getChatsByInstance(instanceId)
@@ -1640,14 +1661,18 @@ function QueueTab({ instanceId }: { instanceId: string }) {
 }
 
 function GroupsTab({ instanceId }: { instanceId: string }) {
-  const [groups, setGroups] = React.useState<Group[]>([])
-  const [loading, setLoading] = React.useState(true)
+  const cachedGroups = getClientCache<Group[]>(`groups:${instanceId}`)
+  const cachedContacts = getClientCache<Chat[]>(`chats:${instanceId}`)
+  const [groups, setGroups] = React.useState<Group[]>(cachedGroups || [])
+  const [loading, setLoading] = React.useState(!cachedGroups)
   const [syncing, setSyncing] = React.useState(false)
   const [showCreateModal, setShowCreateModal] = React.useState(false)
   const [newGroupName, setNewGroupName] = React.useState('')
   const [selectedParticipants, setSelectedParticipants] = React.useState<string[]>([])
   const [creating, setCreating] = React.useState(false)
-  const [availableContacts, setAvailableContacts] = React.useState<Chat[]>([])
+  const [availableContacts, setAvailableContacts] = React.useState<Chat[]>(
+    (cachedContacts || []).filter((c) => !c.is_group)
+  )
 
   const fetchGroups = React.useCallback(async (isRefresh = false) => {
     if (isRefresh) setSyncing(true)
@@ -1661,8 +1686,12 @@ function GroupsTab({ instanceId }: { instanceId: string }) {
       ])
       const grpData = await grpRes.json()
       const chatData = await chatRes.json()
-      setGroups(grpData.groups || [])
-      setAvailableContacts((chatData.chats || getChatsByInstance(instanceId)).filter((c: Chat) => !c.is_group))
+      const nextGroups: Group[] = grpData.groups || []
+      const nextChats: Chat[] = chatData.chats || getChatsByInstance(instanceId)
+      setGroups(nextGroups)
+      setClientCache(`groups:${instanceId}`, nextGroups)
+      setClientCache(`chats:${instanceId}`, nextChats)
+      setAvailableContacts(nextChats.filter((c: Chat) => !c.is_group))
     } catch {
       setGroups(getGroupsByInstance(instanceId))
     } finally {

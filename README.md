@@ -57,6 +57,8 @@ DATABASE_URL=postgresql://postgres:postgres@localhost:5432/chennaitechwa?sslmode
 
 ## Local Setup & How to Check Locally
 
+> **Fast local testing (no `"Compiling..."` wait):** Use `npm run build && npm run start` instead of `npm run dev` so every page and API route is pre-compiled, matching paid production hosting speed.
+
 ### 1. Configure `.env.local`
 
 ```bash
@@ -119,15 +121,17 @@ Open `http://localhost:3000`.
 
 ---
 
-## Deploying Easily (Render Free Now / AWS or VPS Later)
+## Deploying Easily (Render Free for Testing / Paid Always-On Host for Production)
 
-### Option 1 — Render (Free Plan, Current Setup)
+### Option 1 — Render (Free Plan — Testing Only)
+
+Use Render Free only for initial testing (it sleeps after 15 minutes idle). For live customers, use an always-on paid Node.js host (Option 2).
 
 1. Push to GitHub and create a Web Service from `render.yaml`.
 2. Add environment variables in Render Dashboard: `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `DATABASE_URL`, and `NODE_OPTIONS=--max-old-space-size=460`.
-3. Add a free 5-minute uptime check (for example UptimeRobot or cron-job.org) hitting `https://your-domain.com/api/health` to prevent Render Free's 15-minute idle sleep.
+3. Optionally add a free 5-minute uptime check hitting `https://your-domain.com/api/health` while testing on Render Free.
 
-### Option 2 — AWS (EC2 / Lightsail / VPS) or Any Paid Node Server
+### Option 2 — Paid Always-On Hosting (AWS EC2 / Lightsail / VPS — Recommended for Production)
 
 Moving to AWS EC2/Lightsail (Ubuntu + Node 20+) requires **no code changes** — just 4 automatic steps:
 

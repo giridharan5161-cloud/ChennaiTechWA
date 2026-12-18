@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/label'
 import { Skeleton, SkeletonTableRow } from '@/components/ui/skeleton'
 import { cn, formatRelativeTime } from '@/lib/utils'
 import { mockInstances, mockTariffs, getInstancesByUser } from '@/lib/mock-data'
+import { getClientCache, setClientCache } from '@/lib/client-cache'
 import { Instance, InstanceStatus, Tariff } from '@/types'
 
 const statusConfig: Record<InstanceStatus, { label: string; variant: 'default' | 'success' | 'warning' | 'danger' | 'info' }> = {
@@ -31,8 +32,9 @@ const tariffLabels: Record<string, string> = {
 
 export default function InstancesPage() {
   const router = useRouter()
-  const [instances, setInstances] = React.useState<Instance[]>([])
-  const [loading, setLoading] = React.useState(true)
+  const cachedInstances = getClientCache<Instance[]>('instances:list')
+  const [instances, setInstances] = React.useState<Instance[]>(cachedInstances || [])
+  const [loading, setLoading] = React.useState(!cachedInstances)
   const [searchQuery, setSearchQuery] = React.useState('')
   const [statusFilter, setStatusFilter] = React.useState('all')
   const [showCreateModal, setShowCreateModal] = React.useState(false)
@@ -50,7 +52,7 @@ export default function InstancesPage() {
   }, [])
 
   const fetchInstances = async () => {
-    setLoading(true)
+    if (instances.length === 0) setLoading(true)
     try {
       const params = new URLSearchParams()
       if (searchQuery) params.set('q', searchQuery)
@@ -58,7 +60,11 @@ export default function InstancesPage() {
 
       const res = await fetch(`/api/instances?${params.toString()}`)
       const data = await res.json()
-      setInstances(data.instances || [])
+      const list: Instance[] = data.instances || []
+      setInstances(list)
+      if (!searchQuery && statusFilter === 'all') {
+        setClientCache('instances:list', list)
+      }
     } catch {
       setInstances(getInstancesByUser('user-1'))
     } finally {
@@ -87,7 +93,11 @@ export default function InstancesPage() {
         setCreateError(data.error || 'Failed to create instance')
         return
       }
-      setInstances((prev) => [data.instance, ...prev])
+      setInstances((prev) => {
+        const next = [data.instance, ...prev]
+        setClientCache('instances:list', next)
+        return next
+      })
       setShowCreateModal(false)
       setNewInstanceName('')
       setSelectedTariff(mockTariffs[0].id)

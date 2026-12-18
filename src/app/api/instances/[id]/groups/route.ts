@@ -14,10 +14,15 @@ export async function GET(
   const force = searchParams.get('refresh') === '1'
   const limit = 50
 
-  try {
-    await syncLiveWhatsAppGroups(id, { force })
-  } catch {
-    // fallback to cached groups if live socket is not active
+  if (force) {
+    try {
+      await syncLiveWhatsAppGroups(id, { force: true })
+    } catch {
+      // fallback to cached groups if live socket is not active
+    }
+  } else {
+    // Non-blocking background sync so page/tab load returns immediately
+    void syncLiveWhatsAppGroups(id, { force: false }).catch(() => {})
   }
 
   const groups = getGroupsByInstance(id)

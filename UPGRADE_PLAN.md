@@ -20,6 +20,7 @@
 
 - **Rebranding & Unlimited Plan:** Removed `green-api` branding in favor of `ChennaiTechWA` / `WAapi`, updated logo (`/ChennaiTechLogo.jpeg`), removed paid dollar tiers.
 - **Dynamic Multi-Host URL Resolution (`src/app/api/instances/route.ts`, `instance-detail-tabs.tsx`):** Zero hardcoded hosting domain—Base API URL and Webhook URLs adapt automatically from live request headers (`x-forwarded-host`, `host`) or optional `NEXT_PUBLIC_APP_URL`.
+- **Instant Navigation & Performance (`src/lib/client-cache.ts`, `instance-detail-tabs.tsx`, `groups/route.ts`):** Stale-while-revalidate client cache removes blank skeleton flashes, duplicate instance fetch removed, background prefetching for Chats/Groups tabs, and non-blocking `/groups` API load (`?refresh=1` triggers live WhatsApp sync). Production builds (`npm run build && npm run start`) pre-compile all routes with zero `"Compiling..."` delay on click.
 - **PostgreSQL Persistence (`src/lib/db.ts`, `src/lib/persistence.ts`, `src/lib/baileys-pg-auth.ts`):**
   - Auto-creates `ctwa_users`, `ctwa_instances`, `ctwa_chats`, `ctwa_messages`, `ctwa_groups`, `ctwa_baileys_auth`, and `ctwa_webhooks` when `DATABASE_URL` is configured.
   - Persists Baileys auth keys (`creds` + Signal keys) in Postgres so WhatsApp QR sessions survive restarts.
