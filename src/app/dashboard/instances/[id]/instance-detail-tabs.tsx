@@ -596,7 +596,7 @@ function WebhookSettings({ instance }: { instance: Instance }) {
           <Input
             id="webhook-url"
             type="url"
-            placeholder="https://your-host.onrender.com/api/webhooks/waapi/..."
+            placeholder="https://your-domain.com/api/webhooks/waapi/..."
             value={webhookUrl}
             onChange={(e) => {
               setWebhookUrl(e.target.value)

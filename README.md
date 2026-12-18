@@ -2,45 +2,48 @@
 
 WhatsApp API Gateway & Instance Management Console built with Next.js 16 (`Turbopack`), React 19, TypeScript, Tailwind CSS v4, `@whiskeysockets/baileys`, and PostgreSQL.
 
+## Automatic Domain Detection (Zero Hardcoded URLs)
+
+There is **no hardcoded hosting URL** anywhere in the codebase. Wherever you deploy—**Render Free**, **AWS (EC2 / Lightsail / ECS)**, **Oracle Cloud**, **Koyeb**, or your own custom domain—all URLs adapt automatically:
+
+- **API URL & Send Message URL:** Built automatically from the active domain (`window.location.origin`).
+- **Auto-Generated Webhook URL:** Built automatically from `NEXT_PUBLIC_APP_URL` (optional) or the incoming `Host` / `X-Forwarded-Host` and `X-Forwarded-Proto` headers (`https://your-domain.com/api/webhooks/waapi/<instanceId>`).
+- **Green-API Compatible Endpoints:**
+  - `POST https://your-domain.com/waInstance{idInstance}/sendMessage/{token}`
+  - `POST https://your-domain.com/waInstance{idInstance}/sendFileByUrl/{token}`
+  - `GET  https://your-domain.com/waInstance{idInstance}/getStateInstance/{token}`
+  - `GET  https://your-domain.com/waInstance{idInstance}/getSettings/{token}`
+  - `GET  https://your-domain.com/waInstance{idInstance}/getChats/{token}` & `getContacts/{token}`
+  - `GET  https://your-domain.com/waInstance{idInstance}/receiveNotification/{token}` & `DELETE .../deleteNotification/{token}/{receiptId}`
+  - `POST https://your-domain.com/api/v1/{idInstance}/sendMessage/{token}`
+
+*(If you migrate an existing PostgreSQL database to a new domain, click **Auto-generate from host** + **Save** once on existing instances to refresh their saved webhook URL; new instances always use the new domain automatically.)*
+
+---
+
 ## Features
 
-- **Live WhatsApp Web (`@whiskeysockets/baileys`):** Real scannable QR code pairing, QR refresh, phone pairing code, auto-reconnect on transient disconnects, and persistent Signal/Baileys session state.
-- **WhatsApp-Style Split-Pane Chat Box & Group Sync:** Multi-pane live chat list + message thread in the **Chats** tab (plus full-page chat view), start-new-chat by phone number, real failed/sent delivery status (`503` when disconnected), and real WhatsApp group fetching (`groupFetchAllParticipating`).
-- **Green-API Compatible Endpoints + Direct API:**
-  - `POST /waInstance{idInstance}/sendMessage/{token}`
-  - `POST /waInstance{idInstance}/sendFileByUrl/{token}`
-  - `GET /waInstance{idInstance}/getStateInstance/{token}`
-  - `GET /waInstance{idInstance}/getSettings/{token}`
-  - `GET /waInstance{idInstance}/getChats/{token}` & `getContacts/{token}` (auto-discovers `@g.us` groups)
-  - `GET /waInstance{idInstance}/receiveNotification/{token}` & `DELETE /waInstance{idInstance}/deleteNotification/{token}/{receiptId}`
-  - `POST /api/v1/{idInstance}/sendMessage/{token}`
-- **PostgreSQL Persistence (`DATABASE_URL`):** Auto-creates `ctwa_users`, `ctwa_instances`, `ctwa_chats`, `ctwa_messages`, `ctwa_groups`, `ctwa_baileys_auth`, and `ctwa_webhooks` tables automatically on startup (falls back to memory/`.wa-sessions` when `DATABASE_URL` is empty).
-- **Authentication & Admin Management:** Email/password login, Partner ID assignment, secondary admin creation, password changes, and Main Admin delete protection (`403`).
-- **Host-Bound Webhooks & Unlimited Plan:** Auto-generated webhook URLs (`https://<host>/api/webhooks/waapi/<instanceId>`), unlimited quota/features, and `render.yaml` deployment support.
+- **Live WhatsApp Web (`@whiskeysockets/baileys`):** Real QR pairing, QR refresh, phone pairing code, auto-reconnect on transient drops, and persistent Baileys auth keys in PostgreSQL.
+- **WhatsApp-Style Split-Pane Chat Box & Group Sync:** Live two-column WhatsApp chat interface in the **Chats** tab, quick phone chat creation, honest `503` / `Failed` status when disconnected, and real WhatsApp group sync.
+- **PostgreSQL Persistence (`DATABASE_URL`):** Auto-creates `ctwa_users`, `ctwa_instances`, `ctwa_chats`, `ctwa_messages`, `ctwa_groups`, `ctwa_baileys_auth`, and `ctwa_webhooks` automatically on first request (no manual SQL migration needed). Falls back to memory when `DATABASE_URL` is empty.
+- **Admin Management & Unlimited Plan:** Partner ID assignment, secondary admin creation, password updates, Main Admin delete protection (`403`), and all features unlocked.
 
 ---
 
 ## PostgreSQL Database Setup
 
-Without `DATABASE_URL`, ChennaiTechWA runs in **in-memory + local `.wa-sessions/`** mode (resets when cloud hosts like Render Free sleep/restart). Connecting PostgreSQL keeps your logins, admins, instances, tokens, WhatsApp QR session, chats, messages, and groups permanent across restarts.
+Connecting PostgreSQL preserves all admin accounts, password changes, instances, API tokens, WhatsApp QR sessions, chats, messages, and groups across restarts or domain migrations.
 
-### Option A — Free Cloud PostgreSQL with Neon (Recommended for Render)
+### Option A — Managed Cloud PostgreSQL (Neon / Supabase / AWS RDS)
 
-1. Go to [neon.tech](https://neon.tech) and create a free project (no 30-day expiry on free tier).
-2. Copy the **Connection String** (looks like `postgresql://user:password@ep-xxxx.region.aws.neon.tech/neondb?sslmode=require`).
-3. Add it to:
-   - **Local testing:** `.env.local` → `DATABASE_URL=postgresql://...`
-   - **Render deployment:** Render Dashboard → Your Service → **Environment** → Add `DATABASE_URL`.
-4. Start or redeploy the app — tables (`ctwa_*`) are created **automatically** by `ensureDatabaseSchema()` in `src/lib/db.ts` (no manual SQL scripts required).
+1. Provision a PostgreSQL database (for example [neon.tech](https://neon.tech) free tier, [supabase.com](https://supabase.com), or **AWS RDS PostgreSQL**).
+2. Copy the PostgreSQL connection URI (`postgresql://user:password@host:5432/dbname?sslmode=require`).
+3. Set `DATABASE_URL` in your hosting environment variables (or `.env.local` locally).
+4. Start the app — all tables are created **automatically** by `ensureDatabaseSchema()` in `src/lib/db.ts`.
 
-*(Supabase free Postgres connection strings work the same way — use the **Session pooler / Direct connection** URI in `DATABASE_URL`.)*
-
-### Option B — Local PostgreSQL (Docker or Local Postgres)
-
-If running PostgreSQL locally on Windows/macOS/Linux:
+### Option B — Local PostgreSQL (Docker)
 
 ```bash
-# Example using Docker
 docker run --name ctwa-postgres -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=chennaitechwa -p 5432:5432 -d postgres:16
 ```
 
@@ -56,30 +59,31 @@ DATABASE_URL=postgresql://postgres:postgres@localhost:5432/chennaitechwa?sslmode
 
 ### 1. Configure `.env.local`
 
-Copy `.env.example` to `.env.local` and set your credentials:
-
 ```bash
 cp .env.example .env.local
 ```
 
-Edit `.env.local`:
+Set your credentials:
 
 ```env
 ADMIN_EMAIL=your-email@example.com
 ADMIN_PASSWORD=your-strong-password
 ADMIN_NAME=ChennaiTechWA
 ADMIN_PARTNER_ID=CTWA-PARTNER-001
-DATABASE_URL=postgresql://...   # leave empty to run in local memory mode
+# Optional: leave empty for automatic domain detection
+NEXT_PUBLIC_APP_URL=
+# Optional: PostgreSQL URI (leave empty for local in-memory mode)
+DATABASE_URL=
 ```
 
-### 2. Install & Run Locally
+### 2. Install & Run
 
 ```bash
 npm install
 npm run dev
 ```
 
-For production verification (recommended before pushing):
+For production check before deploying:
 
 ```bash
 npx next typegen
@@ -92,65 +96,75 @@ Open `http://localhost:3000`.
 
 ### 3. Local Verification Checklist
 
-1. **Verify Server & Database Connection (`/api/health`):**
-   Open `http://localhost:3000/api/health` or run:
+1. **Check Health & Database Status (`/api/health`):**
    ```bash
    curl http://localhost:3000/api/health
    ```
-   - Expected with `DATABASE_URL` set:
-     `{"ok":true,"status":"healthy","database":"postgresql","timestamp":"..."}`
-   - Expected without `DATABASE_URL`:
-     `{"ok":true,"status":"healthy","database":"memory","timestamp":"..."}`
-
-2. **Verify Admin Login & Persistence:**
-   - Sign in at `http://localhost:3000/auth/login` using `ADMIN_EMAIL` / `ADMIN_PASSWORD` from `.env.local`.
-   - Create an instance or secondary admin, then restart the server (`Ctrl+C`, `npm run start`) — if `DATABASE_URL` is configured, your admins, instances, and passwords remain intact.
-
-3. **Verify Live WhatsApp QR Pairing & Chats / Groups:**
-   - Open your instance → **Overview** → scan the **QR code** with WhatsApp mobile (**Linked Devices → Link a Device**).
-   - Once **Connected**:
-     - Open **Groups** tab → click **Sync Groups** to verify real `@g.us` groups appear.
-     - Open **Chats** tab → click **+** to start a chat or send a test message from another phone and verify the split-pane thread updates.
-
-4. **Verify Green-API Integration Locally:**
-   Use Base API URL `http://localhost:3000`, your **Instance ID**, and **API Token**:
-
+   - With `DATABASE_URL`: `{"ok":true,"status":"healthy","database":"postgresql","timestamp":"..."}`
+   - Without `DATABASE_URL`: `{"ok":true,"status":"healthy","database":"memory","timestamp":"..."}`
+2. **Verify Persistence Across Restarts:**
+   Sign in at `http://localhost:3000/auth/login`, create an instance or admin, restart the server (`Ctrl+C` then `npm run start`), and confirm everything stays saved when `DATABASE_URL` is configured.
+3. **Verify Live WhatsApp QR, Chats & Groups:**
+   - Open an instance → **Overview** → scan the **QR code** via WhatsApp mobile (**Linked Devices → Link a Device**).
+   - Open **Groups** → click **Sync Groups** to verify joined `@g.us` groups load.
+   - Open **Chats** → click **+** to start a chat or send a message from another phone and watch the WhatsApp split-pane thread update.
+4. **Verify Green-API Endpoints Locally:**
    ```bash
-   # 1) Check state
    curl http://localhost:3000/waInstance<ID_INSTANCE>/getStateInstance/<TOKEN>
-
-   # 2) Discover chats & groups
    curl http://localhost:3000/waInstance<ID_INSTANCE>/getChats/<TOKEN>
-
-   # 3) Send message
    curl -X POST http://localhost:3000/waInstance<ID_INSTANCE>/sendMessage/<TOKEN> \
      -H "Content-Type: application/json" \
-     -d '{"chatId":"919876543210@s.whatsapp.net","message":"Hello from local ChennaiTechWA!"}'
+     -d '{"chatId":"919876543210@s.whatsapp.net","message":"Hello from ChennaiTechWA!"}'
    ```
 
-   *(If WhatsApp is disconnected, `sendMessage` honestly returns HTTP `503` with `status: "failed"` instead of faking delivery.)*
-
 ---
 
-## Deploying to Render (Free Plan)
+## Deploying Easily (Render Free Now / AWS or VPS Later)
 
-1. Push to GitHub and deploy using `render.yaml` Blueprint (or Node Web Service).
-2. Add Environment Variables in Render:
-   - `ADMIN_EMAIL`
-   - `ADMIN_PASSWORD`
-   - `DATABASE_URL` (Neon or Supabase Postgres URI)
-   - `NODE_OPTIONS=--max-old-space-size=460`
-3. **Prevent 15-Minute Render Free Sleep (Important):**
-   - Create a free monitor in [UptimeRobot](https://uptimerobot.com) or [cron-job.org](https://cron-job.org) to ping `https://<your-service>.onrender.com/api/health` every **5 minutes**.
-4. **Configuring External Green-API Clients:**
-   - **Provider:** `GreenAPI`
-   - **API URL:** `https://<your-service>.onrender.com` *(Base URL only — do NOT append `/api/v1/...` or `/sendMessage/...`)*
-   - **Instance ID:** copied from Instance **Overview**
-   - **Token:** copied from Instance **Overview**
+### Option 1 — Render (Free Plan, Current Setup)
 
----
+1. Push to GitHub and create a Web Service from `render.yaml`.
+2. Add environment variables in Render Dashboard: `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `DATABASE_URL`, and `NODE_OPTIONS=--max-old-space-size=460`.
+3. Add a free 5-minute uptime check (for example UptimeRobot or cron-job.org) hitting `https://your-domain.com/api/health` to prevent Render Free's 15-minute idle sleep.
 
-## Hosting Note (Vercel vs Persistent Node Server)
+### Option 2 — AWS (EC2 / Lightsail / VPS) or Any Paid Node Server
 
-- **Vercel** runs short-lived serverless functions with no persistent WebSocket or local disk, so it cannot host live `@whiskeysockets/baileys` WhatsApp sockets directly.
-- Use a **persistent Node.js host** with `DATABASE_URL`: **Render Free (+ 5-min `/api/health` ping)**, **Koyeb**, or **Oracle Cloud Always Free VM**.
+Moving to AWS EC2/Lightsail (Ubuntu + Node 20+) requires **no code changes** — just 4 automatic steps:
+
+1. **Install Node 20+, clone repo, and set `.env.local` (or systemd env vars):**
+   ```bash
+   git clone https://github.com/nicoomr14-art/ChennaiTechWA.git
+   cd ChennaiTechWA
+   cp .env.example .env.local
+   # Set ADMIN_EMAIL, ADMIN_PASSWORD, DATABASE_URL (and optionally NEXT_PUBLIC_APP_URL=https://your-domain.com)
+   ```
+2. **Build and run continuously with PM2:**
+   ```bash
+   npm ci
+   npm run build
+   npm install -g pm2
+   pm2 start npm --name chennaitechwa -- run start
+   pm2 save
+   ```
+3. **Point your domain via Nginx / ALB HTTPS reverse proxy** to `http://127.0.0.1:3000` forwarding `Host` and `X-Forwarded-Proto`:
+   ```nginx
+   location / {
+     proxy_pass http://127.0.0.1:3000;
+     proxy_set_header Host $host;
+     proxy_set_header X-Forwarded-Host $host;
+     proxy_set_header X-Forwarded-Proto $scheme;
+     proxy_http_version 1.1;
+     proxy_set_header Upgrade $http_upgrade;
+     proxy_set_header Connection "upgrade";
+   }
+   ```
+4. All **API URLs** and **Webhook URLs** automatically use `https://your-domain.com` immediately.
+
+### Option 3 — External Green-API App Configuration
+
+In any external site using **Provider: `GreenAPI`**:
+- **API URL:** `https://your-domain.com` *(base domain only — never append `/api/v1/...` or `/sendMessage/...`)*
+- **Instance ID:** copied from Instance **Overview**
+- **Token:** copied from Instance **Overview**
+
+> **Note on Vercel:** Vercel uses short-lived serverless functions without persistent WebSockets, so live `@whiskeysockets/baileys` WhatsApp sockets require a continuous Node.js server (Render Free + keep-alive ping, AWS EC2/Lightsail, Koyeb, or Oracle Cloud VM).

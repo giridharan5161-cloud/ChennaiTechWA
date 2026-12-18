@@ -3,17 +3,22 @@ import { getInstancesByUser, mockInstances, mockTariffs } from '@/lib/mock-data'
 import { ensureStoreHydrated, persistInstance } from '@/lib/persistence'
 
 function resolveSiteOrigin(request: NextRequest): string {
-  if (process.env.RENDER_EXTERNAL_URL) {
-    return process.env.RENDER_EXTERNAL_URL.replace(/\/+$/, '')
+  if (process.env.NEXT_PUBLIC_APP_URL?.trim()) {
+    return process.env.NEXT_PUBLIC_APP_URL.trim().replace(/\/+$/, '')
   }
-  if (process.env.NEXT_PUBLIC_APP_URL) {
-    return process.env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, '')
-  }
-  const forwardedHost = request.headers.get('x-forwarded-host')
+  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim()
   const host = forwardedHost || request.headers.get('host') || request.nextUrl.host
   const protoHeader = request.headers.get('x-forwarded-proto')
-  const proto = protoHeader ? protoHeader.split(',')[0].trim() : request.nextUrl.protocol.replace(':', '')
-  return `${proto}://${host}`
+  const proto = protoHeader
+    ? protoHeader.split(',')[0].trim()
+    : request.nextUrl.protocol.replace(':', '')
+  if (host) {
+    return `${proto}://${host}`
+  }
+  if (process.env.RENDER_EXTERNAL_URL?.trim()) {
+    return process.env.RENDER_EXTERNAL_URL.trim().replace(/\/+$/, '')
+  }
+  return ''
 }
 
 export async function GET(request: NextRequest) {

@@ -47,13 +47,13 @@ export default function HelpPage() {
           </CardHeader>
           <CardContent>
             <pre className="rounded-lg bg-bg border border-border p-4 text-xs font-mono overflow-x-auto text-text">
-{`curl -X POST "https://api.waapi.io/waInstance{idInstance}/sendMessage/{apiTokenInstance}" \\
+{`curl -X POST "https://your-domain.com/waInstance{idInstance}/sendMessage/{apiTokenInstance}" \\
   -H "Content-Type: application/json" \\
-  -d '{"chatId": "15551234567@c.us", "message": "Hello from ChennaiTechWA!"}'`}
+  -d '{"chatId": "919876543210@s.whatsapp.net", "message": "Hello from ChennaiTechWA!"}'`}
             </pre>
             <div className="mt-4 flex items-center gap-2 text-xs text-text-muted">
               <BookOpen className="h-4 w-4" aria-hidden="true" />
-              <span>Demo phone auth verification code: <code className="font-mono">123456</code></span>
+              <span>Copy your exact Base API URL, Instance ID, and Token from Instance Overview.</span>
             </div>
           </CardContent>
         </Card>
