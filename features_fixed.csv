@@ -1,0 +1,85 @@
+feature,area,priority,original,clone,notes
+User registration with email/password,onboarding,must,yes,yes,Auth page UI complete (prerender issue to fix)
+User registration with Google OAuth,onboarding,should,yes,no,UI placeholder only
+Password recovery / reset,onboarding,must,yes,no,
+Two-factor authentication (2FA),onboarding,should,yes,no,UI placeholder only
+Dashboard with instance list,instance management,must,yes,yes,Full implementation with search/filter
+Create new WhatsApp instance,instance management,must,yes,yes,Modal with name/tariff selection
+Instance name and tariff selection on create,instance management,must,yes,yes,
+Instance status display (unauthorized/authorized/blocked),instance management,must,yes,yes,Badges with pulsing state
+QR code authentication for WhatsApp connection,instance management,must,yes,yes,QR display with refresh
+Phone number authorization (code via WhatsApp),instance management,should,yes,yes,Phone auth form in QR section
+Instance reboot action,instance management,must,yes,yes,API call with status update
+Instance logout (disconnect) action,instance management,must,yes,yes,API call with status update
+Instance delete action,instance management,must,yes,yes,Confirmation modal + API
+Instance settings: webhook URL configuration,instance management,must,yes,yes,Input with validation
+Instance settings: webhook type (HTTP/WebSocket/none),instance management,must,yes,yes,Select dropdown
+Instance settings: message marking (read/unread/none),instance management,should,yes,yes,Select dropdown
+Instance settings: proxy configuration,instance management,could,yes,yes,Input field
+Instance settings: API token display and regeneration,instance management,must,yes,yes,Copyable token display
+"Instance settings: WhatsApp account info (name, avatar, phone)",instance management,must,yes,yes,Display in overview
+Mini chat view within instance card,messaging,must,yes,yes,Chat list in instance tabs
+Full chat window with message history,messaging,must,yes,yes,Separate route with message composer
+Send text messages via console,messaging,must,yes,yes,Message composer with send
+Send media (image/video/document/audio) via console,messaging,must,yes,no,Composer UI only (upload pending)
+Send location via console,messaging,should,yes,no,Composer UI only
+Send contact via console,messaging,should,yes,no,Composer UI only
+Send interactive buttons via console,messaging,should,yes,no,Composer UI only
+Send list message via console,messaging,could,yes,no,
+Send poll via console,messaging,could,yes,no,
+Receive and display incoming messages in real-time,messaging,must,no,Polling fallback (WebSocket pending),
+Message status indicators (sent/delivered/read),messaging,must,yes,yes,Badges in message bubbles
+Journals: incoming message log with filters,journals,must,yes,yes,Table with pagination/filters
+Journals: outgoing message log with filters,journals,must,yes,yes,Table with pagination/filters
+Journals: incoming call log,journals,should,yes,no,
+Journals: outgoing call log,journals,should,yes,no,
+Journals: pagination and date range filter,journals,must,yes,yes,Server-side pagination
+Journals: export to CSV/JSON,journals,could,yes,no,
+Outgoing message queue view,queues,must,yes,yes,Table with status/retry
+Outgoing queue: message count,queues,must,yes,yes,Count badge in header
+Outgoing queue: clear queue action,queues,must,yes,yes,Button with confirmation
+Outgoing queue: retry failed messages,queues,should,yes,yes,Button
+Incoming webhook queue view,queues,must,yes,yes,Table with status/retry
+Webhook queue: count and clear,queues,must,yes,yes,Count badge in header
+Webhook queue: retry failed notifications,queues,should,yes,yes,Button
+Groups: list all WhatsApp groups,groups,must,yes,yes,Table with participants
+Groups: create new group,groups,must,yes,yes,Modal with name input
+Groups: add/remove participants,groups,must,yes,no,UI only (API pending)
+Groups: promote/demote admins,groups,should,yes,no,UI only (API pending)
+Groups: update group name/description,groups,should,yes,no,UI only (API pending)
+Groups: set group avatar,groups,could,yes,no,
+Groups: leave group,groups,must,yes,no,UI only (API pending)
+Tariff selection and upgrade/downgrade,billing,must,yes,yes,Tabbed billing page
+"Usage meters display (messages, chats, checks, etc.)",billing,must,yes,yes,Table in overview
+Payment history and invoices,billing,must,yes,yes,Table with download
+Pay instance from balance,billing,must,yes,no,UI only (API pending)
+Auto-renewal toggle,billing,should,yes,no,Switch in settings
+Promo code / gift code redemption,billing,could,yes,no,
+Partner dashboard: list client instances,partner,must,yes,yes,Table with revenue
+Partner dashboard: create instance for client,partner,must,yes,yes,Modal with email/tariff
+Partner dashboard: set client tariff,partner,must,yes,no,UI only (API pending)
+Partner dashboard: revenue / commission view,partner,should,yes,yes,Revenue chart
+"User profile: email, password, name,avatar",account,must,yes,yes,Full form with avatar upload
+User profile: API key management (for partner API),account,should,yes,no,
+User profile: notification preferences,account,could,yes,no,Switches in settings
+Dark/light theme toggle,ui,should,yes,yes,Header toggle with localStorage
+Language selector (RU/EN),ui,should,yes,yes,Select in settings
+Responsive design (mobile web),ui,should,yes,yes,Mobile drawer + collapsible sidebar
+Keyboard shortcuts,ui,could,yes,no,
+Instance search and filter on dashboard,ui,must,yes,yes,Input + Select filters
+"Bulk actions on instances (reboot all, etc.)",ui,could,yes,no,
+Real-time status updates via WebSocket,realtime,must,no,Polling fallback (WebSocket pending),
+Webhook delivery retry with exponential backoff,reliability,should,no,Queue processing logic,
+Rate limit handling and UI feedback,reliability,must,no,Error toasts only,
+Error boundaries and user-friendly error messages,reliability,must,no,Toast notifications only,
+Audit log for sensitive actions (delete, token regen),security,should,no,
+Session management and auto-logout,security,must,no,Middleware only,
+WhatsApp Business API (WABA) onboarding flow,enterprise,skip,yes,skip,Requires Meta partnership
+WAapi partner network / revenue sharing,enterprise,skip,yes,skip,Their business relationships
+Mobile native apps (iOS/Android),platform,skip,yes,skip,Separate codebase
+WhatsApp ban protection / warming logic,proprietary,skip,yes,skip,Proprietary heuristics
+"WAapi branded assets (name, logo, trademarks)",legal,skip,yes,skip,Must rebrand
+"Russian payment integrations (Mir, SberPay)",regional,skip,yes,skip,Jurisdiction specific
+Telegram / MAX integration UI,product,skip,yes,skip,Separate products
+GPT chatbot builder UI,product,skip,yes,skip,Separate product (WAapi GPT)
+Marketing campaign builder UI,product,skip,yes,skip,Separate product (WAapi Marketing)
