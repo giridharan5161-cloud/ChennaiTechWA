@@ -1,8 +1,8 @@
 node_modules/
 /wapigateway/
-.next/
-out/
-build/
+/.next/
+/out/
+/build/
 .env*
 !.env.example
 *.tsbuildinfo
@@ -11,3 +11,4 @@ test-results/
 playwright-report/
 .DS_Store
 *.log
+*.pem
