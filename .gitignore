@@ -1,15 +1,39 @@
+# Dependencies
 node_modules/
+/.pnp
+.pnp.*
+
+# Local / WhatsApp runtime & old folders
 /wapigateway/
-/.wa-sessions/
+.wa-sessions/
+*.db
+*.sqlite
+
+# Next.js & TypeScript build caches
 /.next/
 /out/
 /build/
-.env*
-!.env.example
+/dist/
+/.vercel/
 *.tsbuildinfo
 next-env.d.ts
-test-results/
-playwright-report/
-.DS_Store
+
+# Environment files (keep .env.example in git)
+.env*
+!.env.example
+
+# Testing & coverage
+/coverage/
+/test-results/
+/playwright-report/
+/blob-report/
+
+# Logs & OS files
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
 *.log
 *.pem
+.DS_Store
+Thumbs.db
