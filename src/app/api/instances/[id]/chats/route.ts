@@ -1,5 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getChatsByInstance, getMessagesByChat, mockChats } from '@/lib/mock-data'
+import {
+  getChatsByInstance,
+  mockMessages,
+  normalizeWhatsAppJid,
+  upsertInstanceChat,
+} from '@/lib/mock-data'
+
+function backfillChatsFromMessages(instanceId: string) {
+  for (const msg of mockMessages) {
+    if (msg.instance_id !== instanceId || !msg.chat_id || msg.chat_id === 'status@broadcast') {
+      continue
+    }
+    upsertInstanceChat({
+      instanceId,
+      jid: msg.chat_id,
+      lastMessageId: msg.id,
+      updatedAt: msg.timestamp,
+    })
+  }
+}
 
 export async function GET(
   request: NextRequest,
@@ -9,25 +28,39 @@ export async function GET(
   const searchParams = request.nextUrl.searchParams
   const q = searchParams.get('q') || ''
   const page = parseInt(searchParams.get('page') || '1')
-  const limit = 20
+  const limit = 50
+
+  backfillChatsFromMessages(id)
 
   let chats = getChatsByInstance(id)
 
   if (q) {
+    const query = q.toLowerCase()
     chats = chats.filter(
-      (c) => c.name?.toLowerCase().includes(q.toLowerCase()) || c.jid.includes(q)
+      (c) => c.name?.toLowerCase().includes(query) || c.jid.toLowerCase().includes(query)
     )
   }
 
   chats = chats.map((chat) => {
-    const messages = getMessagesByChat(chat.id)
+    const normalizedJid = normalizeWhatsAppJid(chat.jid)
+    const messages = mockMessages
+      .filter(
+        (m) =>
+          m.instance_id === id &&
+          (m.chat_id === chat.id || m.chat_id === chat.jid || m.chat_id === normalizedJid)
+      )
+      .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
     const lastMessage = messages[messages.length - 1]
     return { ...chat, last_message: lastMessage }
   })
 
   chats.sort((a, b) => {
-    const aTime = a.last_message ? new Date(a.last_message.timestamp).getTime() : 0
-    const bTime = b.last_message ? new Date(b.last_message.timestamp).getTime() : 0
+    const aTime = a.last_message
+      ? new Date(a.last_message.timestamp).getTime()
+      : new Date(a.updated_at).getTime()
+    const bTime = b.last_message
+      ? new Date(b.last_message.timestamp).getTime()
+      : new Date(b.updated_at).getTime()
     return bTime - aTime
   })
 
@@ -36,4 +69,26 @@ export async function GET(
   const paginated = chats.slice(start, start + limit)
 
   return NextResponse.json({ chats: paginated, total, page, limit })
+}
+
+export async function POST(
+  request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { id } = await params
+  try {
+    const body = await request.json()
+    const rawTarget = String(body.jid || body.phone || '').trim()
+    if (!rawTarget) {
+      return NextResponse.json({ error: 'Phone number or JID is required' }, { status: 400 })
+    }
+    const chat = upsertInstanceChat({
+      instanceId: id,
+      jid: rawTarget,
+      name: body.name ? String(body.name).trim() : undefined,
+    })
+    return NextResponse.json({ chat }, { status: 201 })
+  } catch {
+    return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
+  }
 }

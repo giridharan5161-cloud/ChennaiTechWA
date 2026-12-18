@@ -196,7 +196,7 @@ const initialInstances: Instance[] = [
   },
 ]
 
-export const mockChats: Chat[] = [
+const initialChats: Chat[] = [
   {
     id: 'chat-1',
     instance_id: 'inst-1',
@@ -582,6 +582,7 @@ type WaapiMockStore = {
   users: Array<User & { password: string }>
   partnerClientsList: MockPartnerClientEntry[]
   instances: Instance[]
+  chats: Chat[]
   messages: Message[]
   groups: Group[]
   webhookQueue: WebhookQueueItem[]
@@ -597,6 +598,7 @@ const store: WaapiMockStore =
     users: initialUsers,
     partnerClientsList: initialPartnerClientsList,
     instances: initialInstances,
+    chats: initialChats,
     messages: initialMessages,
     groups: initialGroups,
     webhookQueue: initialWebhookQueue,
@@ -604,14 +606,86 @@ const store: WaapiMockStore =
     subscriptions: initialSubscriptions,
   })
 
+if (!store.chats) {
+  store.chats = initialChats
+}
+
 export const mockUsers = store.users
 export const mockPartnerClientsList = store.partnerClientsList
 export const mockInstances = store.instances
+export const mockChats = store.chats
 export const mockMessages = store.messages
 export const mockGroups = store.groups
 export const mockWebhookQueue = store.webhookQueue
 export const mockOutgoingQueue = store.outgoingQueue
 export const mockSubscriptions = store.subscriptions
+
+export function normalizeWhatsAppJid(input: string): string {
+  const trimmed = input.trim()
+  if (!trimmed) return trimmed
+  if (trimmed.includes('@c.us')) {
+    return trimmed.replace(/@c\.us$/i, '@s.whatsapp.net')
+  }
+  if (trimmed.includes('@')) return trimmed
+  const digits = trimmed.replace(/\D/g, '')
+  return digits ? `${digits}@s.whatsapp.net` : trimmed
+}
+
+export function upsertInstanceChat(params: {
+  instanceId: string
+  jid: string
+  name?: string | null
+  lastMessageId?: string | null
+  incrementUnread?: boolean
+  updatedAt?: string
+}): Chat {
+  const normalizedJid = normalizeWhatsAppJid(params.jid)
+  const isGroup = normalizedJid.endsWith('@g.us')
+  const now = params.updatedAt || new Date().toISOString()
+
+  const existing = mockChats.find(
+    (c) =>
+      c.instance_id === params.instanceId &&
+      (c.id === params.jid ||
+        c.jid === params.jid ||
+        c.id === normalizedJid ||
+        c.jid === normalizedJid)
+  )
+
+  if (existing) {
+    if (params.name && (!existing.name || existing.name === existing.jid || existing.name.startsWith('+'))) {
+      existing.name = params.name
+    }
+    if (params.lastMessageId) {
+      existing.last_message_id = params.lastMessageId
+    }
+    if (params.incrementUnread) {
+      existing.unread_count = (existing.unread_count || 0) + 1
+    }
+    existing.updated_at = now
+    return existing
+  }
+
+  const displayName =
+    params.name?.trim() ||
+    (isGroup ? normalizedJid.split('@')[0] : `+${normalizedJid.split('@')[0]}`)
+
+  const chat: Chat = {
+    id: normalizedJid,
+    instance_id: params.instanceId,
+    jid: normalizedJid,
+    name: displayName,
+    is_group: isGroup,
+    last_message_id: params.lastMessageId || null,
+    unread_count: params.incrementUnread ? 1 : 0,
+    archived: false,
+    pinned: false,
+    created_at: now,
+    updated_at: now,
+  }
+  mockChats.unshift(chat)
+  return chat
+}
 
 export function getInstanceById(id: string): Instance | undefined {
   return mockInstances.find((i) => i.id === id)

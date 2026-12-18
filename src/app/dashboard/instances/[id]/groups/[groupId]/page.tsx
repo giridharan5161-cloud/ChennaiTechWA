@@ -18,7 +18,8 @@ export default function GroupDetailPage() {
   const params = useParams()
   const router = useRouter()
   const instanceId = params.id as string
-  const groupId = params.groupId as string
+  const rawGroupId = params.groupId as string
+  const groupId = React.useMemo(() => encodeURIComponent(decodeURIComponent(rawGroupId)), [rawGroupId])
 
   const [group, setGroup] = React.useState<Group | null>(null)
   const [loading, setLoading] = React.useState(true)

@@ -8,7 +8,16 @@ import makeWASocket, {
   type WASocket,
 } from '@whiskeysockets/baileys'
 import QRCode from 'qrcode'
-import { mockInstances, mockMessages, mockWebhookQueue } from '@/lib/mock-data'
+import {
+  mockChats,
+  mockGroups,
+  mockInstances,
+  mockMessages,
+  mockWebhookQueue,
+  normalizeWhatsAppJid,
+  upsertInstanceChat,
+} from '@/lib/mock-data'
+import type { Group, MessageType } from '@/types'
 
 interface LiveSessionEntry {
   instanceId: string
@@ -64,6 +73,44 @@ function updateMockInstance(
       updated_at: new Date().toISOString(),
     }
   }
+}
+
+function extractMessageInfo(msg: {
+  message?: Record<string, any> | null
+}): { type: MessageType; body: string } {
+  const m = msg.message
+  if (!m) return { type: 'text', body: '' }
+
+  const inner = m.ephemeralMessage?.message || m.viewOnceMessage?.message || m
+  if (inner.conversation) return { type: 'text', body: String(inner.conversation) }
+  if (inner.extendedTextMessage?.text) {
+    return { type: 'text', body: String(inner.extendedTextMessage.text) }
+  }
+  if (inner.imageMessage) {
+    return { type: 'image', body: String(inner.imageMessage.caption || '[Image]') }
+  }
+  if (inner.videoMessage) {
+    return { type: 'video', body: String(inner.videoMessage.caption || '[Video]') }
+  }
+  if (inner.documentMessage) {
+    return {
+      type: 'document',
+      body: String(inner.documentMessage.caption || inner.documentMessage.fileName || '[Document]'),
+    }
+  }
+  if (inner.audioMessage) {
+    return { type: 'audio', body: '[Audio message]' }
+  }
+  if (inner.stickerMessage) {
+    return { type: 'sticker', body: '[Sticker]' }
+  }
+  if (inner.buttonsResponseMessage?.selectedDisplayText) {
+    return { type: 'text', body: String(inner.buttonsResponseMessage.selectedDisplayText) }
+  }
+  if (inner.listResponseMessage?.title) {
+    return { type: 'text', body: String(inner.listResponseMessage.title) }
+  }
+  return { type: 'text', body: '' }
 }
 
 function notifyWaiters(entry: LiveSessionEntry, result: QrWaitResult) {
@@ -179,6 +226,7 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
       })
 
       notifyWaiters(entry, { ok: true, connected: true })
+      void syncLiveWhatsAppGroups(instanceId)
     }
 
     if (connection === 'close') {
@@ -222,21 +270,105 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
     }
   })
 
+  sock.ev.on('chats.upsert', (chats) => {
+    for (const c of chats) {
+      if (!c.id || c.id === 'status@broadcast') continue
+      upsertInstanceChat({
+        instanceId,
+        jid: c.id,
+        name: c.name || undefined,
+      })
+    }
+  })
+
+  sock.ev.on('contacts.upsert', (contacts) => {
+    for (const contact of contacts) {
+      if (!contact.id || contact.id === 'status@broadcast') continue
+      const displayName = contact.name || contact.notify || contact.verifiedName
+      if (displayName) {
+        const existing = mockChats.find(
+          (ch) => ch.instance_id === instanceId && (ch.jid === contact.id || ch.id === contact.id)
+        )
+        if (existing) {
+          existing.name = displayName
+        }
+      }
+    }
+  })
+
+  sock.ev.on('messaging-history.set', ({ chats, messages }) => {
+    for (const c of chats) {
+      if (!c.id || c.id === 'status@broadcast') continue
+      upsertInstanceChat({
+        instanceId,
+        jid: c.id,
+        name: c.name || undefined,
+      })
+    }
+    for (const msg of messages) {
+      const remoteJid = msg.key?.remoteJid
+      if (!msg.key?.id || !remoteJid || remoteJid === 'status@broadcast') continue
+      const msgId = `msg-${msg.key.id}`
+      if (mockMessages.some((m) => m.id === msgId)) continue
+      const { type, body } = extractMessageInfo(msg as { message?: Record<string, any> | null })
+      if (!body) continue
+      const ts = msg.messageTimestamp
+        ? new Date(Number(msg.messageTimestamp) * 1000).toISOString()
+        : new Date().toISOString()
+      upsertInstanceChat({
+        instanceId,
+        jid: remoteJid,
+        name: msg.pushName || undefined,
+        lastMessageId: msgId,
+        updatedAt: ts,
+      })
+      mockMessages.push({
+        id: msgId,
+        instance_id: instanceId,
+        chat_id: remoteJid,
+        type,
+        direction: msg.key.fromMe ? 'outgoing' : 'incoming',
+        status: 'delivered',
+        content: { body },
+        timestamp: ts,
+        message_id_wa: msg.key.id,
+        quoted_message_id: null,
+        media_url: null,
+        media_size: null,
+        media_mime_type: null,
+        error_message: null,
+        is_from_me: Boolean(msg.key.fromMe),
+        created_at: ts,
+        updated_at: ts,
+      })
+    }
+  })
+
   sock.ev.on('messages.upsert', async ({ messages }) => {
     const inst = mockInstances.find((i) => i.id === instanceId)
     for (const msg of messages) {
-      if (!msg.key?.id) continue
-      const text =
-        msg.message?.conversation ||
-        msg.message?.extendedTextMessage?.text ||
-        ''
+      const remoteJid = msg.key?.remoteJid
+      if (!msg.key?.id || !remoteJid || remoteJid === 'status@broadcast') continue
+
+      const { type, body: text } = extractMessageInfo(msg as { message?: Record<string, any> | null })
       const now = new Date().toISOString()
-      if (text) {
+      const msgId = `msg-${msg.key.id}`
+
+      const chat = upsertInstanceChat({
+        instanceId,
+        jid: remoteJid,
+        name: !msg.key.fromMe ? msg.pushName || undefined : undefined,
+        lastMessageId: msgId,
+        incrementUnread: !msg.key.fromMe,
+        updatedAt: now,
+      })
+
+      if (text && !mockMessages.some((m) => m.id === msgId)) {
         mockMessages.push({
-          id: `msg-${msg.key.id}`,
+          id: msgId,
           instance_id: instanceId,
-          chat_id: msg.key.remoteJid || 'unknown',
-          type: 'text',
+          chat_id: chat.id,
+          type,
           direction: msg.key.fromMe ? 'outgoing' : 'incoming',
           status: 'delivered',
           content: { body: text },
@@ -257,7 +389,7 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
         const payload = {
           typeWebhook: msg.key.fromMe ? 'outgoingMessageReceived' : 'incomingMessageReceived',
           instanceId,
-          chatId: msg.key.remoteJid,
+          chatId: remoteJid,
           idMessage: msg.key.id,
           text,
           timestamp: now,
@@ -402,18 +534,132 @@ export async function rebootLiveSession(instanceId: string): Promise<QrWaitResul
   return getLiveInstanceQr(instanceId, { forceRefresh: true })
 }
 
+async function getOpenSocket(instanceId: string): Promise<WASocket | null> {
+  let entry = sessions.get(instanceId)
+  if (entry?.sock && entry.status === 'open') {
+    return entry.sock
+  }
+
+  const credsPath = path.join(getSessionDir(instanceId), 'creds.json')
+  if (!entry && fs.existsSync(credsPath)) {
+    entry = await startSocket(instanceId)
+    await new Promise((r) => setTimeout(r, 2500))
+    if (entry.sock && entry.status === 'open') {
+      return entry.sock
+    }
+  }
+
+  return null
+}
+
+export async function syncLiveWhatsAppGroups(instanceId: string): Promise<Group[]> {
+  const sock = await getOpenSocket(instanceId)
+  if (!sock) return []
+
+  try {
+    const metadataMap = await sock.groupFetchAllParticipating()
+    const now = new Date().toISOString()
+    const fetched: Group[] = []
+
+    for (const meta of Object.values(metadataMap)) {
+      if (!meta?.id) continue
+      const participants = (meta.participants || []).map((p) => ({
+        jid: p.id,
+        name: p.name || p.notify || p.id.split('@')[0],
+        is_admin: p.admin === 'admin' || p.admin === 'superadmin',
+      }))
+      const admins = participants.filter((p) => p.is_admin).map((p) => p.jid)
+      const createdAt = meta.creation ? new Date(meta.creation * 1000).toISOString() : now
+
+      const groupObj: Group = {
+        id: meta.id,
+        instance_id: instanceId,
+        jid: meta.id,
+        name: meta.subject || meta.id.split('@')[0],
+        description: meta.desc || null,
+        owner_jid: meta.owner || admins[0] || '',
+        participants,
+        admins,
+        avatar_url: null,
+        created_at: createdAt,
+        updated_at: now,
+      }
+
+      const existingIdx = mockGroups.findIndex(
+        (g) => g.instance_id === instanceId && (g.id === meta.id || g.jid === meta.id)
+      )
+      if (existingIdx !== -1) {
+        mockGroups[existingIdx] = groupObj
+      } else {
+        mockGroups.unshift(groupObj)
+      }
+
+      upsertInstanceChat({
+        instanceId,
+        jid: meta.id,
+        name: groupObj.name,
+        updatedAt: now,
+      })
+
+      fetched.push(groupObj)
+    }
+
+    return fetched
+  } catch {
+    return []
+  }
+}
+
+export async function createLiveWhatsAppGroup(
+  instanceId: string,
+  subject: string,
+  participants: string[]
+): Promise<Group | null> {
+  const sock = await getOpenSocket(instanceId)
+  if (!sock) return null
+  try {
+    const normalizedParticipants = participants.map(normalizeWhatsAppJid).filter(Boolean)
+    const meta = await sock.groupCreate(subject, normalizedParticipants)
+    const now = new Date().toISOString()
+    const mappedParticipants = (meta.participants || []).map((p) => ({
+      jid: p.id,
+      name: p.name || p.notify || p.id.split('@')[0],
+      is_admin: p.admin === 'admin' || p.admin === 'superadmin',
+    }))
+    const admins = mappedParticipants.filter((p) => p.is_admin).map((p) => p.jid)
+    const groupObj: Group = {
+      id: meta.id,
+      instance_id: instanceId,
+      jid: meta.id,
+      name: meta.subject || subject,
+      description: meta.desc || null,
+      owner_jid: meta.owner || admins[0] || '',
+      participants: mappedParticipants,
+      admins,
+      avatar_url: null,
+      created_at: now,
+      updated_at: now,
+    }
+    mockGroups.unshift(groupObj)
+    return groupObj
+  } catch {
+    return null
+  }
+}
+
 export async function sendLiveWhatsAppMessage(
   instanceId: string,
   jid: string,
   text: string
-): Promise<{ sent: boolean; waMessageId?: string | null }> {
-  const entry = sessions.get(instanceId)
-  if (!entry?.sock || entry.status !== 'open') {
+): Promise<{ sent: boolean; waMessageId?: string | null; jid?: string }> {
+  const sock = await getOpenSocket(instanceId)
+  if (!sock) {
     return { sent: false, waMessageId: null }
   }
+  const targetJid = normalizeWhatsAppJid(jid)
   try {
-    const sent = await entry.sock.sendMessage(jid, { text })
-    return { sent: true, waMessageId: sent?.key?.id || null }
+    const sent = await sock.sendMessage(targetJid, { text })
+    return { sent: true, waMessageId: sent?.key?.id || null, jid: targetJid }
   } catch {
     return { sent: false, waMessageId: null }
   }

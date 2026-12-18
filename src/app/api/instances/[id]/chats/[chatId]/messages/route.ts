@@ -1,26 +1,59 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getMessagesByChat, mockChats, mockMessages } from '@/lib/mock-data'
+import {
+  mockChats,
+  mockMessages,
+  normalizeWhatsAppJid,
+  upsertInstanceChat,
+} from '@/lib/mock-data'
 import { sendLiveWhatsAppMessage } from '@/lib/whatsapp-manager'
+
+function findChatForParam(instanceId: string, decodedChatId: string) {
+  const normalized = normalizeWhatsAppJid(decodedChatId)
+  return mockChats.find(
+    (c) =>
+      c.instance_id === instanceId &&
+      (c.id === decodedChatId ||
+        c.jid === decodedChatId ||
+        c.id === normalized ||
+        c.jid === normalized)
+  )
+}
+
+function getMessagesForChatOrJid(instanceId: string, decodedChatId: string, chatJid?: string) {
+  const normalized = normalizeWhatsAppJid(decodedChatId)
+  return mockMessages
+    .filter(
+      (m) =>
+        m.instance_id === instanceId &&
+        (m.chat_id === decodedChatId ||
+          m.chat_id === normalized ||
+          (chatJid ? m.chat_id === chatJid : false))
+    )
+    .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
+}
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string; chatId: string }> }
 ) {
-  const { chatId } = await params
+  const { id: instanceId, chatId } = await params
+  const decodedChatId = decodeURIComponent(chatId)
   const searchParams = request.nextUrl.searchParams
   const before = searchParams.get('before')
   const limit = parseInt(searchParams.get('limit') || '50')
 
-  let messages = getMessagesByChat(chatId)
+  const chat = findChatForParam(instanceId, decodedChatId)
+  let messages = getMessagesForChatOrJid(instanceId, decodedChatId, chat?.jid)
 
   if (before) {
     const beforeDate = new Date(before).getTime()
     messages = messages.filter((m) => new Date(m.timestamp).getTime() < beforeDate)
   }
 
+  const totalCount = messages.length
   messages = messages.slice(-limit).reverse()
 
-  const hasMore = getMessagesByChat(chatId).length > limit
+  const hasMore = totalCount > limit
 
   return NextResponse.json({ messages, has_more: hasMore })
 }
@@ -30,6 +63,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string; chatId: string }> }
 ) {
   const { id: instanceId, chatId } = await params
+  const decodedChatId = decodeURIComponent(chatId)
 
   try {
     const body = await request.json()
@@ -40,28 +74,31 @@ export async function POST(
       return NextResponse.json({ error: 'File too large (max 100MB)' }, { status: 413 })
     }
 
+    const chat =
+      findChatForParam(instanceId, decodedChatId) ||
+      upsertInstanceChat({ instanceId, jid: decodedChatId })
+
     let waMessageId: string | null = null
     let status: 'queued' | 'sent' = 'queued'
     if ((!type || type === 'text') && content?.body) {
-      const chat = mockChats.find((c) => c.id === chatId && c.instance_id === instanceId)
-      if (chat?.jid) {
-        const live = await sendLiveWhatsAppMessage(instanceId, chat.jid, String(content.body))
-        if (live.sent) {
-          waMessageId = live.waMessageId || null
-          status = 'sent'
-        }
+      const targetJid = chat.jid || normalizeWhatsAppJid(decodedChatId)
+      const live = await sendLiveWhatsAppMessage(instanceId, targetJid, String(content.body))
+      if (live.sent) {
+        waMessageId = live.waMessageId || null
+        status = 'sent'
       }
     }
 
+    const now = new Date().toISOString()
     const newMessage = {
       id: `msg-${Date.now()}`,
       instance_id: instanceId,
-      chat_id: chatId,
+      chat_id: chat.id,
       type: type || 'text',
       direction: 'outgoing' as const,
       status,
       content: content || { body: '' },
-      timestamp: new Date().toISOString(),
+      timestamp: now,
       message_id_wa: waMessageId,
       quoted_message_id: quoted_message_id || null,
       media_url: media_url || null,
@@ -69,11 +106,13 @@ export async function POST(
       media_mime_type: media_mime_type ?? null,
       error_message: null,
       is_from_me: true,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+      created_at: now,
+      updated_at: now,
     }
 
     mockMessages.push(newMessage)
+    chat.last_message_id = newMessage.id
+    chat.updated_at = now
 
     return NextResponse.json({ message_id: newMessage.id, status }, { status: 201 })
   } catch {

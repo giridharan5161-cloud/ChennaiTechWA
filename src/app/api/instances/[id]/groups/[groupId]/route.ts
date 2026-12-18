@@ -6,7 +6,10 @@ export async function GET(
   { params }: { params: Promise<{ id: string; groupId: string }> }
 ) {
   const { id, groupId } = await params
-  const group = mockGroups.find((g) => g.instance_id === id && g.id === groupId)
+  const decodedGroupId = decodeURIComponent(groupId)
+  const group = mockGroups.find(
+    (g) => g.instance_id === id && (g.id === decodedGroupId || g.jid === decodedGroupId)
+  )
   if (!group) {
     return NextResponse.json({ error: 'Group not found' }, { status: 404 })
   }
@@ -18,7 +21,10 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string; groupId: string }> }
 ) {
   const { id, groupId } = await params
-  const index = mockGroups.findIndex((g) => g.instance_id === id && g.id === groupId)
+  const decodedGroupId = decodeURIComponent(groupId)
+  const index = mockGroups.findIndex(
+    (g) => g.instance_id === id && (g.id === decodedGroupId || g.jid === decodedGroupId)
+  )
   if (index === -1) {
     return NextResponse.json({ error: 'Group not found' }, { status: 404 })
   }
@@ -62,7 +68,10 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string; groupId: string }> }
 ) {
   const { id, groupId } = await params
-  const index = mockGroups.findIndex((g) => g.instance_id === id && g.id === groupId)
+  const decodedGroupId = decodeURIComponent(groupId)
+  const index = mockGroups.findIndex(
+    (g) => g.instance_id === id && (g.id === decodedGroupId || g.jid === decodedGroupId)
+  )
   if (index === -1) {
     return NextResponse.json({ error: 'Group not found' }, { status: 404 })
   }

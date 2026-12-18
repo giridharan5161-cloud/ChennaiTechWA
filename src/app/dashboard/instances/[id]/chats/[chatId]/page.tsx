@@ -47,7 +47,8 @@ export default function ChatPage() {
   const params = useParams()
   const router = useRouter()
   const instanceId = params.id as string
-  const chatId = params.chatId as string
+  const rawChatId = params.chatId as string
+  const chatId = React.useMemo(() => decodeURIComponent(rawChatId), [rawChatId])
 
   const [messages, setMessages] = React.useState<Message[]>([])
   const [loading, setLoading] = React.useState(true)
@@ -60,26 +61,55 @@ export default function ChatPage() {
   const fileInputRef = React.useRef<HTMLInputElement>(null)
   const imageInputRef = React.useRef<HTMLInputElement>(null)
 
-  React.useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [msgRes, chatRes] = await Promise.all([
-          fetch(`/api/instances/${instanceId}/chats/${chatId}/messages?limit=100`),
-          fetch(`/api/instances/${instanceId}/chats`),
-        ])
-        const [msgData, chatData] = await Promise.all([msgRes.json(), chatRes.json()])
-        setMessages(msgData.messages || [])
-        const foundChat = chatData.chats?.find((c: Chat) => c.id === chatId)
-        setChat(foundChat || null)
-      } catch {
-        setMessages(getMessagesByChat(chatId))
-        setChat(getChatsByInstance(instanceId).find((c) => c.id === chatId) || null)
-      } finally {
-        setLoading(false)
+  const fetchChatData = React.useCallback(async () => {
+    const encodedChatId = encodeURIComponent(chatId)
+    try {
+      const [msgRes, chatRes] = await Promise.all([
+        fetch(`/api/instances/${instanceId}/chats/${encodedChatId}/messages?limit=100`),
+        fetch(`/api/instances/${instanceId}/chats`),
+      ])
+      const [msgData, chatData] = await Promise.all([msgRes.json(), chatRes.json()])
+      const loadedMessages: Message[] = msgData.messages || []
+      setMessages(loadedMessages)
+
+      const foundChat = chatData.chats?.find(
+        (c: Chat) => c.id === chatId || c.jid === chatId
+      )
+      if (foundChat) {
+        setChat(foundChat)
+      } else if (loadedMessages.length > 0 || chatId.includes('@')) {
+        const now = new Date().toISOString()
+        setChat({
+          id: chatId,
+          instance_id: instanceId,
+          jid: chatId,
+          name: chatId.endsWith('@g.us') ? chatId.split('@')[0] : `+${chatId.split('@')[0]}`,
+          is_group: chatId.endsWith('@g.us'),
+          last_message_id: loadedMessages[loadedMessages.length - 1]?.id || null,
+          unread_count: 0,
+          archived: false,
+          pinned: false,
+          created_at: now,
+          updated_at: now,
+        })
+      } else {
+        setChat(null)
       }
+    } catch {
+      setMessages(getMessagesByChat(chatId))
+      setChat(getChatsByInstance(instanceId).find((c) => c.id === chatId || c.jid === chatId) || null)
+    } finally {
+      setLoading(false)
     }
-    fetchData()
   }, [instanceId, chatId])
+
+  React.useEffect(() => {
+    void fetchChatData()
+    const interval = setInterval(() => {
+      void fetchChatData()
+    }, 3500)
+    return () => clearInterval(interval)
+  }, [fetchChatData])
 
   React.useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -166,7 +196,7 @@ export default function ChatPage() {
     setAttachment(null)
 
     try {
-      const res = await fetch(`/api/instances/${instanceId}/chats/${chatId}/messages`, {
+      const res = await fetch(`/api/instances/${instanceId}/chats/${encodeURIComponent(chatId)}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -6,7 +6,10 @@ export async function POST(
   { params }: { params: Promise<{ id: string; groupId: string }> }
 ) {
   const { id, groupId } = await params
-  const index = mockGroups.findIndex((g) => g.instance_id === id && g.id === groupId)
+  const decodedGroupId = decodeURIComponent(groupId)
+  const index = mockGroups.findIndex(
+    (g) => g.instance_id === id && (g.id === decodedGroupId || g.jid === decodedGroupId)
+  )
   if (index === -1) {
     return NextResponse.json({ error: 'Group not found' }, { status: 404 })
   }
@@ -55,12 +58,15 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string; groupId: string }> }
 ) {
   const { id, groupId } = await params
+  const decodedGroupId = decodeURIComponent(groupId)
   const jid = request.nextUrl.searchParams.get('jid')
   if (!jid) {
     return NextResponse.json({ error: 'Participant jid is required' }, { status: 400 })
   }
 
-  const index = mockGroups.findIndex((g) => g.instance_id === id && g.id === groupId)
+  const index = mockGroups.findIndex(
+    (g) => g.instance_id === id && (g.id === decodedGroupId || g.jid === decodedGroupId)
+  )
   if (index === -1) {
     return NextResponse.json({ error: 'Group not found' }, { status: 404 })
   }

@@ -368,9 +368,16 @@ function PhoneAuthForm({ instanceId }: { instanceId: string }) {
 }
 
 function TokenDisplay({ instance }: { instance: Instance }) {
-  const [copied, setCopied] = React.useState<'token' | 'id' | null>(null)
+  const [copied, setCopied] = React.useState<'token' | 'id' | 'url' | null>(null)
+  const [origin, setOrigin] = React.useState('')
 
-  const copyToClipboard = (text: string, type: 'token' | 'id') => {
+  React.useEffect(() => {
+    setOrigin(window.location.origin)
+  }, [])
+
+  const apiEndpoint = `${origin || 'https://your-host.example'}/api/v1/${instance.id_instance}/sendMessage/${instance.token}`
+
+  const copyToClipboard = (text: string, type: 'token' | 'id' | 'url') => {
     navigator.clipboard.writeText(text)
     setCopied(type)
     setTimeout(() => setCopied(null), 2000)
@@ -384,7 +391,7 @@ function TokenDisplay({ instance }: { instance: Instance }) {
           API Credentials
         </CardTitle>
         <CardDescription>
-          Use these credentials to authenticate API requests to WAapi.
+          API URL receives your outbound commands (to send messages). Webhook URL sends inbound WhatsApp events back to your server.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -417,12 +424,26 @@ function TokenDisplay({ instance }: { instance: Instance }) {
             </Button>
           </div>
         </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="api-url">API Endpoint URL (Send Message)</Label>
+          <div className="flex items-center gap-2">
+            <Input
+              id="api-url"
+              value={apiEndpoint}
+              readOnly
+              className="flex-1 bg-bg font-mono text-xs"
+            />
+            <Button variant="ghost" size="icon" onClick={() => copyToClipboard(apiEndpoint, 'url')}>
+              {copied === 'url' ? <Check className="h-4 w-4 text-success" /> : <Copy className="h-4 w-4" />}
+            </Button>
+          </div>
+        </div>
         <div className="rounded-lg border border-border bg-bg p-4 text-sm text-text-muted">
           <p className="font-medium mb-2">Example API call:</p>
           <pre className="font-mono text-xs overflow-x-auto p-2 bg-surface rounded">
-{`curl -X POST "https://api.waapi.io/waInstance${instance.id_instance}/sendMessage/${instance.token}" \
+{`curl -X POST "${apiEndpoint}" \
   -H "Content-Type: application/json" \
-  -d '{"chatId": "15551234567@c.us", "message": "Hello from API!"}'`}
+  -d '{"chatId": "919876543210@s.whatsapp.net", "message": "Hello from API!"}'`}
           </pre>
         </div>
       </CardContent>
@@ -781,12 +802,17 @@ export function InstanceDetailTabs({ instanceId }: { instanceId: string }) {
 }
 
 function ChatsTab({ instanceId }: { instanceId: string }) {
+  const router = useRouter()
   const [chats, setChats] = React.useState<Chat[]>([])
   const [loading, setLoading] = React.useState(true)
+  const [refreshing, setRefreshing] = React.useState(false)
   const [searchQuery, setSearchQuery] = React.useState('')
+  const [newChatPhone, setNewChatPhone] = React.useState('')
+  const [startingChat, setStartingChat] = React.useState(false)
 
-  React.useEffect(() => {
-    const fetchChats = async () => {
+  const fetchChats = React.useCallback(
+    async (silent = false) => {
+      if (!silent) setRefreshing(true)
       try {
         const res = await fetch(`/api/instances/${instanceId}/chats?q=${encodeURIComponent(searchQuery)}`)
         const data = await res.json()
@@ -795,23 +821,68 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
         setChats(getChatsByInstance(instanceId))
       } finally {
         setLoading(false)
+        setRefreshing(false)
       }
+    },
+    [instanceId, searchQuery]
+  )
+
+  React.useEffect(() => {
+    void fetchChats(true)
+    const interval = setInterval(() => {
+      void fetchChats(true)
+    }, 5000)
+    return () => clearInterval(interval)
+  }, [fetchChats])
+
+  const handleStartChat = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!newChatPhone.trim()) return
+    setStartingChat(true)
+    try {
+      const res = await fetch(`/api/instances/${instanceId}/chats`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: newChatPhone.trim() }),
+      })
+      const data = await res.json()
+      if (res.ok && data.chat?.id) {
+        setNewChatPhone('')
+        router.push(`/dashboard/instances/${instanceId}/chats/${encodeURIComponent(data.chat.id)}`)
+      }
+    } finally {
+      setStartingChat(false)
     }
-    fetchChats()
-  }, [instanceId, searchQuery])
+  }
 
   return (
     <div className="space-y-4">
-      <div className="flex gap-4">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted" aria-hidden="true" />
-          <Input
-            placeholder="Search chats…"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-10"
-          />
+      <div className="flex flex-col sm:flex-row gap-3 justify-between">
+        <div className="flex gap-2 flex-1 max-w-md">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted" aria-hidden="true" />
+            <Input
+              placeholder="Search chats…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-10"
+            />
+          </div>
+          <Button variant="outline" size="icon" onClick={() => void fetchChats()} disabled={refreshing} aria-label="Refresh chats">
+            <RefreshCw className={cn('h-4 w-4', refreshing && 'animate-spin')} />
+          </Button>
         </div>
+        <form onSubmit={handleStartChat} className="flex gap-2">
+          <Input
+            placeholder="Start chat (+919876543210)"
+            value={newChatPhone}
+            onChange={(e) => setNewChatPhone(e.target.value)}
+            className="w-56"
+          />
+          <Button type="submit" loading={startingChat} disabled={!newChatPhone.trim()}>
+            Open Chat
+          </Button>
+        </form>
       </div>
       {loading ? (
         Array.from({ length: 5 }).map((_, i) => (
@@ -875,7 +946,7 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
                     </TableCell>
                     <TableCell>
                       <Button variant="ghost" size="icon" asChild aria-label={`Open chat with ${chat.name || chat.jid}`}>
-                        <Link href={`/dashboard/instances/${instanceId}/chats/${chat.id}`}>
+                        <Link href={`/dashboard/instances/${instanceId}/chats/${encodeURIComponent(chat.id)}`}>
                           <ExternalLink className="h-4 w-4" aria-hidden="true" />
                         </Link>
                       </Button>
@@ -1235,29 +1306,35 @@ function QueueTab({ instanceId }: { instanceId: string }) {
 function GroupsTab({ instanceId }: { instanceId: string }) {
   const [groups, setGroups] = React.useState<Group[]>([])
   const [loading, setLoading] = React.useState(true)
+  const [syncing, setSyncing] = React.useState(false)
   const [showCreateModal, setShowCreateModal] = React.useState(false)
   const [newGroupName, setNewGroupName] = React.useState('')
   const [selectedParticipants, setSelectedParticipants] = React.useState<string[]>([])
   const [creating, setCreating] = React.useState(false)
-  const availableContacts = React.useMemo(
-    () => getChatsByInstance(instanceId).filter((c) => !c.is_group),
-    [instanceId]
-  )
+  const [availableContacts, setAvailableContacts] = React.useState<Chat[]>([])
+
+  const fetchGroups = React.useCallback(async (isRefresh = false) => {
+    if (isRefresh) setSyncing(true)
+    try {
+      const [grpRes, chatRes] = await Promise.all([
+        fetch(`/api/instances/${instanceId}/groups`),
+        fetch(`/api/instances/${instanceId}/chats`),
+      ])
+      const grpData = await grpRes.json()
+      const chatData = await chatRes.json()
+      setGroups(grpData.groups || [])
+      setAvailableContacts((chatData.chats || getChatsByInstance(instanceId)).filter((c: Chat) => !c.is_group))
+    } catch {
+      setGroups(getGroupsByInstance(instanceId))
+    } finally {
+      setLoading(false)
+      setSyncing(false)
+    }
+  }, [instanceId])
 
   React.useEffect(() => {
-    const fetchGroups = async () => {
-      try {
-        const res = await fetch(`/api/instances/${instanceId}/groups`)
-        const data = await res.json()
-        setGroups(data.groups || [])
-      } catch {
-        setGroups(getGroupsByInstance(instanceId))
-      } finally {
-        setLoading(false)
-      }
-    }
-    fetchGroups()
-  }, [instanceId])
+    void fetchGroups()
+  }, [fetchGroups])
 
   const toggleParticipant = (jid: string) => {
     setSelectedParticipants((prev) =>
@@ -1294,9 +1371,14 @@ function GroupsTab({ instanceId }: { instanceId: string }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <h2 className="text-lg font-medium text-text">WhatsApp Groups</h2>
-        <Dialog open={showCreateModal} onOpenChange={setShowCreateModal}>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" onClick={() => void fetchGroups(true)} disabled={syncing}>
+            <RefreshCw className={cn('mr-2 h-4 w-4', syncing && 'animate-spin')} aria-hidden="true" />
+            Sync Groups
+          </Button>
+          <Dialog open={showCreateModal} onOpenChange={setShowCreateModal}>
           <DialogTrigger asChild>
             <Button>
               <Users className="mr-2 h-4 w-4" aria-hidden="true" />
@@ -1349,6 +1431,7 @@ function GroupsTab({ instanceId }: { instanceId: string }) {
             </form>
           </DialogContent>
         </Dialog>
+        </div>
       </div>
       {loading ? (
         Array.from({ length: 3 }).map((_, i) => (
@@ -1389,7 +1472,7 @@ function GroupsTab({ instanceId }: { instanceId: string }) {
                   <TableCell className="text-sm text-text-muted">{formatRelativeTime(group.created_at)}</TableCell>
                   <TableCell>
                     <Button variant="ghost" size="icon" asChild aria-label={`Manage ${group.name}`}>
-                      <Link href={`/dashboard/instances/${instanceId}/groups/${group.id}`}>
+                      <Link href={`/dashboard/instances/${instanceId}/groups/${encodeURIComponent(group.id)}`}>
                         <ExternalLink className="h-4 w-4" aria-hidden="true" />
                       </Link>
                     </Button>

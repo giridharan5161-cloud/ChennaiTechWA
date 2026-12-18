@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getGroupsByInstance, mockChats, mockGroups } from '@/lib/mock-data'
+import { createLiveWhatsAppGroup, syncLiveWhatsAppGroups } from '@/lib/whatsapp-manager'
 
 export async function GET(
   request: NextRequest,
@@ -10,7 +11,13 @@ export async function GET(
   const page = parseInt(searchParams.get('page') || '1')
   const limit = 50
 
-  let groups = getGroupsByInstance(id)
+  try {
+    await syncLiveWhatsAppGroups(id)
+  } catch {
+    // fallback to cached groups if live socket is not active
+  }
+
+  const groups = getGroupsByInstance(id)
 
   groups.sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
 
@@ -33,6 +40,15 @@ export async function POST(
 
     if (!name) {
       return NextResponse.json({ error: 'Group name is required' }, { status: 400 })
+    }
+
+    const liveGroup = await createLiveWhatsAppGroup(
+      id,
+      String(name).trim(),
+      Array.isArray(participants) ? participants : []
+    )
+    if (liveGroup) {
+      return NextResponse.json({ group: liveGroup }, { status: 201 })
     }
 
     const mappedParticipants = Array.isArray(participants)
