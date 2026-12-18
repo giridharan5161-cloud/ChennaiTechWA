@@ -14,10 +14,10 @@ WhatsApp API Gateway & Instance Management Console built with Next.js 16, React 
 
 1. Copy environment template:
    ```bash
-   cd wapigateway
+   cd ChennaiTechWA
    cp .env.example .env.local
    ```
-2. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `wapigateway/.env.local`.
+2. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `ChennaiTechWA/.env.local`.
 3. Install dependencies and run:
    ```bash
    npm install

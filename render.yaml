@@ -3,7 +3,7 @@ services:
     name: chennaitechwa
     runtime: node
     plan: free
-    rootDir: wapigateway
+    rootDir: ChennaiTechWA
     buildCommand: npm install && npm run build
     startCommand: npm run start
     healthCheckPath: /api/health

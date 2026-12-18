@@ -2,7 +2,7 @@
 
 ## 1. Current Language & Framework Stack (Verified)
 
-Your current runtime and frontend stack in `wapigateway/package.json` is already modern and does **not** need a language or framework rewrite:
+Your current runtime and frontend stack in `ChennaiTechWA/package.json` is already modern and does **not** need a language or framework rewrite:
 
 | Layer | Current Version | Status |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ The repository now includes [`render.yaml`](render.yaml), `/api/health`, `0.0.0.
 ### What Requires Migration Before Live Production on Render Free
 1. **Database Migration (In-Memory → External Postgres):**
    - Render Free Plan has an **ephemeral filesystem** and **spins down after 15 minutes of inactivity**. Anything created in `globalThis.__waapiStore` resets on sleep/redeploy.
-   - Apply `replica/schema.sql` to a free external Postgres database (Neon or Supabase) and migrate API routes to Drizzle ORM.
+   - Apply `ChennaiTechWA/db/schema.sql` to a free external Postgres database (Neon or Supabase) and migrate API routes to Drizzle ORM.
 2. **Real WhatsApp Mobile QR Pairing (`@whiskeysockets/baileys`):**
    - Currently, the QR code encodes a real scannable QR matrix (`waapi://pair?...`), **not** a live WhatsApp WebSocket handshake. WhatsApp's "Link a Device" scanner only accepts live cryptographic keys from WhatsApp servers.
    - **Render Free constraint:** `whatsapp-web.js` (Chromium) exceeds Render Free's 512 MB RAM limit. Use `@whiskeysockets/baileys` (~60–100 MB RAM) with auth credentials stored in Postgres; note that Render Free's 15-minute idle sleep will disconnect active WhatsApp WebSockets unless hosted on an always-on worker/paid instance or kept awake.
@@ -45,10 +45,10 @@ The repository now includes [`render.yaml`](render.yaml), `/api/health`, `0.0.0.
 
 ## 3. Phase 2 — Real Database & Authentication (Replace In-Memory Mock Store)
 
-Currently, `wapigateway/src/lib/mock-data.ts` stores data in an in-memory `globalThis.__waapiStore` object, which resets on server restart.
+Currently, `ChennaiTechWA/src/lib/mock-data.ts` stores data in an in-memory `globalThis.__waapiStore` object, which resets on server restart.
 
 1. **Provision Postgres + Drizzle ORM**
-   - Apply `replica/schema.sql` to Neon or Supabase Postgres.
+   - Apply `ChennaiTechWA/db/schema.sql` to Neon or Supabase Postgres.
    - Create Drizzle schema & typed queries to replace `mockInstances`, `mockChats`, `mockMessages`, `mockGroups`, `mockWebhookQueue`, `mockOutgoingQueue`, `mockInvoices`, `mockSubscriptions`, and `mockPartnerClientsList`.
 2. **Replace Mock Auth**
    - Replace hardcoded credentials and simple cookie string checks in `src/middleware.ts` and `src/app/api/auth/*` with Supabase Auth (or hashed passwords + signed HTTP-only JWT sessions).

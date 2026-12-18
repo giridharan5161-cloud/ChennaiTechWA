@@ -47,7 +47,7 @@ export default function HelpPage() {
           </CardHeader>
           <CardContent>
             <pre className="rounded-lg bg-bg border border-border p-4 text-xs font-mono overflow-x-auto text-text">
-{`curl -X POST "https://api.wapigateway.io/waInstance{idInstance}/sendMessage/{apiTokenInstance}" \\
+{`curl -X POST "https://api.waapi.io/waInstance{idInstance}/sendMessage/{apiTokenInstance}" \\
   -H "Content-Type: application/json" \\
   -d '{"chatId": "15551234567@c.us", "message": "Hello from ChennaiTechWA!"}'`}
             </pre>
