@@ -139,49 +139,64 @@ function QRCodeSection({
   onConnected: (updated: Instance) => void
 }) {
   const [qrCode, setQrCode] = React.useState<string | null>(instance.qr_code || null)
+  const [expiresAt, setExpiresAt] = React.useState<string | null>(instance.qr_expires_at || null)
+  const [secondsLeft, setSecondsLeft] = React.useState<number | null>(null)
   const [qrLoading, setQrLoading] = React.useState(false)
-  const [connectingDemo, setConnectingDemo] = React.useState(false)
   const [qrError, setQrError] = React.useState('')
 
-  const refreshQR = async () => {
-    setQrLoading(true)
-    setQrError('')
-    try {
-      const res = await fetch(`/api/instances/${instance.id}/qr`)
-      const data = await res.json()
-      if (res.ok) {
-        setQrCode(data.qr_base64)
-      } else {
-        setQrError(data.error || 'Failed to load QR code')
+  const fetchQR = React.useCallback(
+    async (forceRefresh = false) => {
+      if (forceRefresh) setQrLoading(true)
+      setQrError('')
+      try {
+        const url = forceRefresh
+          ? `/api/instances/${instance.id}/qr?refresh=1`
+          : `/api/instances/${instance.id}/qr`
+        const res = await fetch(url)
+        const data = await res.json()
+        if (res.ok) {
+          if (data.connected && data.instance) {
+            onConnected(data.instance)
+            return
+          }
+          if (data.qr_base64) {
+            setQrCode(data.qr_base64)
+            setExpiresAt(data.expires_at || null)
+          }
+        } else {
+          setQrError(data.error || 'Failed to load QR code')
+        }
+      } catch {
+        setQrError('Failed to load QR code')
+      } finally {
+        setQrLoading(false)
       }
-    } catch {
-      setQrError('Failed to load QR code')
-    } finally {
-      setQrLoading(false)
-    }
-  }
-
-  const handleSimulateScan = async () => {
-    setConnectingDemo(true)
-    setQrError('')
-    try {
-      const res = await fetch(`/api/instances/${instance.id}/qr`, { method: 'POST' })
-      const data = await res.json()
-      if (res.ok && data.instance) {
-        onConnected(data.instance)
-      } else {
-        setQrError(data.error || 'Failed to connect instance')
-      }
-    } catch {
-      setQrError('Failed to connect instance')
-    } finally {
-      setConnectingDemo(false)
-    }
-  }
+    },
+    [instance.id, onConnected]
+  )
 
   React.useEffect(() => {
-    if (instance.qr_code) setQrCode(instance.qr_code)
-  }, [instance.qr_code])
+    if (instance.status === 'authorized') return
+    void fetchQR(false)
+    const poll = setInterval(() => {
+      void fetchQR(false)
+    }, 3500)
+    return () => clearInterval(poll)
+  }, [instance.status, fetchQR])
+
+  React.useEffect(() => {
+    if (!expiresAt) {
+      setSecondsLeft(null)
+      return
+    }
+    const updateCountdown = () => {
+      const diff = Math.max(0, Math.ceil((new Date(expiresAt).getTime() - Date.now()) / 1000))
+      setSecondsLeft(diff)
+    }
+    updateCountdown()
+    const timer = setInterval(updateCountdown, 1000)
+    return () => clearInterval(timer)
+  }, [expiresAt])
 
   if (instance.status === 'authorized') {
     return (
@@ -224,50 +239,57 @@ function QRCodeSection({
               Open WhatsApp on your phone → Settings → Linked Devices → Link a Device
             </CardDescription>
           </div>
-          <Button variant="outline" size="sm" onClick={refreshQR} loading={qrLoading}>
+          <Button variant="outline" size="sm" onClick={() => void fetchQR(true)} loading={qrLoading}>
             <RefreshCw className="mr-2 h-4 w-4" aria-hidden="true" />
-            Refresh
+            Refresh QR
           </Button>
         </div>
       </CardHeader>
       <CardContent>
         {qrError && (
-          <div className="mb-4 p-3 rounded-md bg-danger-light text-sm text-danger" role="alert">
-            {qrError}
+          <div className="mb-4 p-3 rounded-md bg-danger-light text-sm text-danger space-y-2" role="alert">
+            <p>{qrError}</p>
+            <Button type="button" variant="outline" size="sm" onClick={() => void fetchQR(true)} loading={qrLoading}>
+              <RefreshCw className="mr-2 h-3.5 w-3.5" aria-hidden="true" />
+              Try Refresh QR
+            </Button>
           </div>
         )}
         <div className="flex flex-col items-center gap-4">
-          <div className="relative">
+          <div className="flex flex-col items-center">
             {qrCode ? (
               <img
                 src={qrCode}
                 alt="QR code for WhatsApp authentication"
-                className="w-64 h-64 rounded-lg border border-border bg-surface p-4"
+                className="w-64 h-64 rounded-lg border border-border bg-white p-3"
               />
             ) : (
-              <div className="w-64 h-64 rounded-lg border border-dashed border-border bg-bg/50 flex items-center justify-center">
+              <div className="w-64 h-64 rounded-lg border border-dashed border-border bg-bg/50 flex flex-col items-center justify-center gap-2 p-4 text-center">
                 <Loader2 className="h-8 w-8 animate-spin text-text-muted" aria-hidden="true" />
+                <span className="text-xs text-text-muted">Connecting to WhatsApp…</span>
               </div>
             )}
-            {instance.qr_expires_at && (
-              <div className="mt-2 text-center px-2 py-1 text-xs text-text-muted bg-surface border border-border rounded">
-                Expires {formatRelativeTime(instance.qr_expires_at)}
-              </div>
-            )}
+            <div className="mt-2 flex items-center gap-2 text-xs text-text-muted">
+              <span>
+                {secondsLeft === null
+                  ? 'Waiting for QR…'
+                  : secondsLeft > 0
+                    ? `QR refreshes in ${secondsLeft}s`
+                    : 'QR expired — click Refresh QR'}
+              </span>
+            </div>
           </div>
           <Button
             type="button"
             variant="secondary"
             size="sm"
-            onClick={handleSimulateScan}
-            loading={connectingDemo}
+            onClick={() => void fetchQR(true)}
+            loading={qrLoading}
             className="w-full max-w-xs"
           >
-            Simulate QR Scan (Demo Connect)
+            <RefreshCw className="mr-2 h-4 w-4" aria-hidden="true" />
+            Refresh QR Code
           </Button>
-          <p className="text-xs text-text-muted text-center max-w-xs">
-            Scannable QR matrix (<code className="font-mono">waapi://pair</code>). Real WhatsApp Mobile linking requires a live Baileys WebSocket worker (see <code className="font-mono">UPGRADE_PLAN.md</code>).
-          </p>
           <div className="w-full max-w-xs text-center">
             <Separator className="my-2" />
             <p className="text-sm text-text-muted mb-2">Or link with phone number</p>
@@ -281,8 +303,7 @@ function QRCodeSection({
 
 function PhoneAuthForm({ instanceId }: { instanceId: string }) {
   const [phone, setPhone] = React.useState('')
-  const [code, setCode] = React.useState('')
-  const [step, setStep] = React.useState<'phone' | 'code'>('phone')
+  const [pairingCode, setPairingCode] = React.useState('')
   const [loading, setLoading] = React.useState(false)
   const [error, setError] = React.useState('')
 
@@ -298,10 +319,10 @@ function PhoneAuthForm({ instanceId }: { instanceId: string }) {
       })
       const data = await res.json()
       if (!res.ok) {
-        setError(data.error || 'Failed to send code')
+        setError(data.error || 'Failed to generate pairing code')
         return
       }
-      setStep('code')
+      setPairingCode(data.pairing_code || '')
     } catch {
       setError('Something went wrong')
     } finally {
@@ -309,72 +330,38 @@ function PhoneAuthForm({ instanceId }: { instanceId: string }) {
     }
   }
 
-  const handleVerifyCode = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError('')
-    setLoading(true)
-    try {
-      const res = await fetch(`/api/instances/${instanceId}/auth/phone/verify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code }),
-      })
-      const data = await res.json()
-      if (!res.ok) {
-        setError(data.error || 'Invalid code')
-        return
-      }
-      window.location.reload()
-    } catch {
-      setError('Something went wrong')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  if (step === 'phone') {
+  if (pairingCode) {
     return (
-      <form onSubmit={handleSendCode} className="space-y-3">
-        <div className="space-y-1.5">
-          <Label htmlFor="phone-number">Phone number</Label>
-          <Input
-            id="phone-number"
-            type="tel"
-            placeholder="+1 555 123 4567"
-            value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            error={error}
-            required
-          />
-        </div>
-        <Button type="submit" className="w-full" loading={loading}>
-          Send Code via WhatsApp
+      <div className="space-y-3 rounded-lg border border-border bg-bg p-3 text-center">
+        <p className="text-xs text-text-muted">
+          Enter this pairing code in WhatsApp → Linked Devices → Link with phone number:
+        </p>
+        <p className="font-mono text-xl font-bold tracking-widest text-accent">
+          {pairingCode}
+        </p>
+        <Button type="button" variant="ghost" size="sm" className="w-full" onClick={() => setPairingCode('')}>
+          Try another number
         </Button>
-      </form>
+      </div>
     )
   }
 
   return (
-    <form onSubmit={handleVerifyCode} className="space-y-3">
-      <div className="space-y-1.5">
-        <Label htmlFor="auth-code">Verification code</Label>
+    <form onSubmit={handleSendCode} className="space-y-3">
+      <div className="space-y-1.5 text-left">
+        <Label htmlFor="phone-number">Phone number (with country code)</Label>
         <Input
-          id="auth-code"
-          type="text"
-          placeholder="123456"
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
+          id="phone-number"
+          type="tel"
+          placeholder="+91 98765 43210"
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
           error={error}
           required
-          autoComplete="one-time-code"
-          maxLength={6}
         />
       </div>
       <Button type="submit" className="w-full" loading={loading}>
-        Verify & Connect
-      </Button>
-      <Button type="button" variant="ghost" size="sm" className="w-full" onClick={() => setStep('phone')}>
-        Change phone number
+        Get WhatsApp Pairing Code
       </Button>
     </form>
   )

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { generateMockQrDataUrl, getInstanceById, mockInstances } from '@/lib/mock-data'
+import { getInstanceById, mockInstances } from '@/lib/mock-data'
+import { getLiveInstanceQr } from '@/lib/whatsapp-manager'
 
 export async function GET(
   request: NextRequest,
@@ -12,20 +13,33 @@ export async function GET(
     return NextResponse.json({ error: 'Instance not found' }, { status: 404 })
   }
 
-  const qr_base64 = generateMockQrDataUrl(`${instance.id_instance}:${instance.token}:${Date.now()}`)
-  const expires_at = new Date(Date.now() + 1000 * 60 * 30).toISOString()
-
-  const idx = mockInstances.findIndex((i) => i.id === id)
-  if (idx !== -1) {
-    mockInstances[idx] = {
-      ...mockInstances[idx],
-      qr_code: qr_base64,
-      qr_expires_at: expires_at,
-      updated_at: new Date().toISOString(),
-    }
+  if (instance.status === 'authorized') {
+    return NextResponse.json({ connected: true, status: 'authorized', instance })
   }
 
-  return NextResponse.json({ qr_base64, expires_at })
+  const forceRefresh = request.nextUrl.searchParams.get('refresh') === '1'
+  const result = await getLiveInstanceQr(id, { forceRefresh })
+
+  if (result.connected) {
+    return NextResponse.json({
+      connected: true,
+      status: 'authorized',
+      instance: getInstanceById(id),
+    })
+  }
+
+  if (!result.ok || !result.qr_base64) {
+    return NextResponse.json(
+      { error: result.error || 'Failed to generate live WhatsApp QR code' },
+      { status: 503 }
+    )
+  }
+
+  return NextResponse.json({
+    qr_base64: result.qr_base64,
+    expires_at: result.expires_at,
+    live: true,
+  })
 }
 
 export async function POST(

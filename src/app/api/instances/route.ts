@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { generateMockQrDataUrl, getInstancesByUser, mockInstances, mockTariffs } from '@/lib/mock-data'
+import { getInstancesByUser, mockInstances, mockTariffs } from '@/lib/mock-data'
 
 function resolveSiteOrigin(request: NextRequest): string {
   if (process.env.RENDER_EXTERNAL_URL) {
@@ -79,8 +79,8 @@ export async function POST(request: NextRequest) {
       phone_number: null,
       wa_name: null,
       wa_avatar_url: null,
-      qr_code: generateMockQrDataUrl(`${idInstance}:${token}`),
-      qr_expires_at: new Date(Date.now() + 1000 * 60 * 30).toISOString(),
+      qr_code: null,
+      qr_expires_at: null,
       expires_at: null,
       waapi_created_at: new Date().toISOString(),
       last_status_check: new Date().toISOString(),

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { generateMockQrDataUrl, getInstanceById, mockInstances } from '@/lib/mock-data'
+import { getInstanceById, mockInstances } from '@/lib/mock-data'
+import { disconnectLiveSession } from '@/lib/whatsapp-manager'
 
 export async function POST(
   request: NextRequest,
@@ -12,13 +13,15 @@ export async function POST(
     return NextResponse.json({ error: 'Instance not found' }, { status: 404 })
   }
 
+  await disconnectLiveSession(id)
+
   const instanceIndex = mockInstances.findIndex((i) => i.id === id)
   if (instanceIndex !== -1) {
     mockInstances[instanceIndex] = {
       ...mockInstances[instanceIndex],
       status: 'unauthorized',
-      qr_code: generateMockQrDataUrl(`${id}-logout-${Date.now()}`),
-      qr_expires_at: new Date(Date.now() + 1000 * 60 * 30).toISOString(),
+      qr_code: null,
+      qr_expires_at: null,
       phone_number: null,
       wa_name: null,
       wa_avatar_url: null,
@@ -29,6 +32,6 @@ export async function POST(
 
   return NextResponse.json({
     status: 'unauthorized',
-    message: 'WhatsApp disconnected. Scan QR code to reconnect.',
+    message: 'WhatsApp disconnected. Refresh QR code to reconnect.',
   })
 }
