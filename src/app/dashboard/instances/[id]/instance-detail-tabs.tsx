@@ -3,7 +3,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { Smartphone, QrCode, MessageSquare, ListChecks, Clock, Users, Settings, Copy, Check, CheckCheck, AlertCircle, Loader2, Wifi, WifiOff, Trash2, RotateCcw, LogOut, ExternalLink, Download, Upload, FileText, RefreshCw, MoreVertical, Search, Send, ArrowLeft, Plus } from 'lucide-react'
+import { Smartphone, QrCode, MessageSquare, ListChecks, Clock, Users, Settings, Copy, Check, CheckCheck, AlertCircle, Loader2, Wifi, WifiOff, Trash2, RotateCcw, LogOut, ExternalLink, Download, Upload, FileText, RefreshCw, MoreVertical, Search, Send, ArrowLeft, Plus, Paperclip, Image as ImageIcon, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -850,9 +850,34 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
   const [messages, setMessages] = React.useState<Message[]>([])
   const [loadingMessages, setLoadingMessages] = React.useState(false)
   const [draft, setDraft] = React.useState('')
+  const [attachment, setAttachment] = React.useState<{ file: File; previewUrl: string; type: 'image' | 'document' } | null>(null)
   const [sending, setSending] = React.useState(false)
   const [sendError, setSendError] = React.useState('')
   const messagesEndRef = React.useRef<HTMLDivElement>(null)
+  const imagePickerRef = React.useRef<HTMLInputElement>(null)
+  const filePickerRef = React.useRef<HTMLInputElement>(null)
+
+  const handleAttachmentPicked = (e: React.ChangeEvent<HTMLInputElement>, kind: 'image' | 'document') => {
+    setSendError('')
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (file.size > 100 * 1024 * 1024) {
+      setSendError('File too large (max 100MB)')
+      return
+    }
+    if (attachment?.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
+    setAttachment({
+      file,
+      previewUrl: URL.createObjectURL(file),
+      type: kind,
+    })
+  }
+
+  const clearSelectedAttachment = () => {
+    if (attachment?.previewUrl) URL.revokeObjectURL(attachment.previewUrl)
+    setAttachment(null)
+  }
 
   const fetchChats = React.useCallback(
     async (silent = false) => {
@@ -960,28 +985,33 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!selectedChat || !draft.trim() || sending) return
+    if (!selectedChat || (!draft.trim() && !attachment) || sending) return
     setSendError('')
     const text = draft.trim()
+    const currentAttachment = attachment
     setDraft('')
+    setAttachment(null)
     setSending(true)
 
     const tempId = `temp-${Date.now()}`
     const now = new Date().toISOString()
+    const messageType = currentAttachment ? currentAttachment.type : 'text'
     const optimistic: Message = {
       id: tempId,
       instance_id: instanceId,
       chat_id: selectedChat.id,
-      type: 'text',
+      type: messageType,
       direction: 'outgoing',
       status: 'sending',
-      content: { body: text },
+      content: currentAttachment
+        ? { body: text || currentAttachment.file.name, caption: text || undefined, filename: currentAttachment.file.name }
+        : { body: text },
       timestamp: now,
       message_id_wa: null,
       quoted_message_id: null,
-      media_url: null,
-      media_size: null,
-      media_mime_type: null,
+      media_url: currentAttachment ? currentAttachment.previewUrl : null,
+      media_size: currentAttachment ? currentAttachment.file.size : null,
+      media_mime_type: currentAttachment ? currentAttachment.file.type : null,
       error_message: null,
       is_from_me: true,
       created_at: now,
@@ -990,14 +1020,26 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
     setMessages((prev) => [...prev, optimistic])
 
     try {
-      const res = await fetch(
-        `/api/instances/${instanceId}/chats/${encodeURIComponent(selectedChat.id)}/messages`,
-        {
+      const endpoint = `/api/instances/${instanceId}/chats/${encodeURIComponent(selectedChat.id)}/messages`
+      let res: Response
+      if (currentAttachment) {
+        const formData = new FormData()
+        formData.append('file', currentAttachment.file)
+        formData.append('fileName', currentAttachment.file.name)
+        formData.append('type', currentAttachment.type)
+        formData.append('media_mime_type', currentAttachment.file.type || 'application/octet-stream')
+        if (text) {
+          formData.append('caption', text)
+          formData.append('message', text)
+        }
+        res = await fetch(endpoint, { method: 'POST', body: formData })
+      } else {
+        res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ type: 'text', content: { body: text } }),
-        }
-      )
+        })
+      }
       const data = await res.json()
       if (res.ok) {
         setMessages((prev) =>
@@ -1289,13 +1331,76 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
             </div>
 
             {/* Message Input Composer */}
-            <div className="p-3 border-t border-border bg-surface-hover/40 space-y-1.5">
+            <div className="p-3 border-t border-border bg-surface-hover/40 space-y-2">
               {sendError && (
                 <p className="text-xs text-danger px-1">{sendError}</p>
               )}
-              <form onSubmit={handleSend} className="flex items-center gap-2">
+              {attachment && (
+                <div className="flex items-center gap-2 rounded-lg border border-border bg-bg px-2.5 py-2 text-xs">
+                  {attachment.type === 'image' ? (
+                    <img
+                      src={attachment.previewUrl}
+                      alt={attachment.file.name}
+                      className="h-10 w-10 rounded object-cover shrink-0"
+                    />
+                  ) : (
+                    <FileText className="h-5 w-5 text-accent shrink-0" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-text truncate">{attachment.file.name}</p>
+                    <p className="text-text-muted">Add a caption below and click Send</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 shrink-0"
+                    onClick={clearSelectedAttachment}
+                    aria-label="Remove attachment"
+                  >
+                    <X className="h-4 w-4" />
+                  </Button>
+                </div>
+              )}
+              <input
+                ref={imagePickerRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => handleAttachmentPicked(e, 'image')}
+              />
+              <input
+                ref={filePickerRef}
+                type="file"
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip,.mp4,.mp3"
+                className="hidden"
+                onChange={(e) => handleAttachmentPicked(e, 'document')}
+              />
+              <form onSubmit={handleSend} className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => imagePickerRef.current?.click()}
+                  disabled={sending}
+                  aria-label="Attach image"
+                  title="Send image with caption"
+                >
+                  <ImageIcon className="h-4 w-4" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => filePickerRef.current?.click()}
+                  disabled={sending}
+                  aria-label="Attach document"
+                  title="Send document / file"
+                >
+                  <Paperclip className="h-4 w-4" />
+                </Button>
                 <Input
-                  placeholder="Type a message"
+                  placeholder={attachment ? 'Add a caption…' : 'Type a message'}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   className="flex-1 bg-bg"
@@ -1303,7 +1408,7 @@ function ChatsTab({ instanceId }: { instanceId: string }) {
                 />
                 <Button
                   type="submit"
-                  disabled={!draft.trim() || sending}
+                  disabled={(!draft.trim() && !attachment) || sending}
                   loading={sending}
                   className="bg-[#25D366] hover:bg-[#1fa855] text-white shrink-0"
                   aria-label="Send message"

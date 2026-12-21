@@ -198,17 +198,32 @@ export default function ChatPage() {
     setAttachment(null)
 
     try {
-      const res = await fetch(`/api/instances/${instanceId}/chats/${encodeURIComponent(chatId)}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: messageType,
-          content: payloadContent,
-          media_url: currentAttachment ? currentAttachment.previewUrl : null,
-          media_size: currentAttachment ? currentAttachment.file.size : null,
-          media_mime_type: currentAttachment ? currentAttachment.file.type : null,
-        }),
-      })
+      const endpoint = `/api/instances/${instanceId}/chats/${encodeURIComponent(chatId)}/messages`
+      let res: Response
+      if (currentAttachment) {
+        const formData = new FormData()
+        formData.append('file', currentAttachment.file)
+        formData.append('fileName', currentAttachment.file.name)
+        formData.append('type', messageType)
+        formData.append('media_mime_type', currentAttachment.file.type || 'application/octet-stream')
+        if (messageText) {
+          formData.append('caption', messageText)
+          formData.append('message', messageText)
+        }
+        res = await fetch(endpoint, {
+          method: 'POST',
+          body: formData,
+        })
+      } else {
+        res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type: 'text',
+            content: payloadContent,
+          }),
+        })
+      }
       const data = await res.json()
       if (res.ok) {
         setMessages((prev) =>

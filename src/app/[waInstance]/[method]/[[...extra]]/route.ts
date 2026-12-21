@@ -11,6 +11,7 @@ import {
 import { ensureStoreHydrated, persistChat, persistMessage } from '@/lib/persistence'
 import {
   sendLiveWhatsAppFileByUrl,
+  sendLiveWhatsAppMediaBuffer,
   sendLiveWhatsAppMessage,
   syncLiveWhatsAppGroups,
 } from '@/lib/whatsapp-manager'
@@ -241,30 +242,113 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
         updatedAt: now,
       })
       const msgId = `msg-${Date.now()}`
-      mockMessages.push({
+      const newMessage = {
         id: msgId,
         instance_id: instance.id,
         chat_id: chat.id,
-        type: 'document',
-        direction: 'outgoing',
-        status: live.sent ? 'sent' : 'queued',
-        content: { body: caption || fileName || urlFile },
+        type: (live.mediaType || 'document') as 'image' | 'video' | 'audio' | 'document',
+        direction: 'outgoing' as const,
+        status: live.sent ? ('sent' as const) : ('failed' as const),
+        content: { body: caption || fileName || urlFile, caption: caption || undefined, filename: fileName || undefined },
         timestamp: now,
         message_id_wa: live.waMessageId || null,
         quoted_message_id: null,
         media_url: urlFile,
         media_size: null,
         media_mime_type: null,
-        error_message: live.sent ? null : live.error || null,
+        error_message: live.sent ? null : live.error || 'Failed to send file',
         is_from_me: true,
         created_at: now,
         updated_at: now,
-      })
+      }
+      mockMessages.push(newMessage)
       chat.last_message_id = msgId
+      await Promise.all([persistMessage(newMessage), persistChat(chat)])
+
+      if (!live.sent) {
+        return NextResponse.json(
+          {
+            error: live.error || 'Failed to send file',
+            idMessage: msgId,
+            status: 'failed',
+          },
+          { status: 503 }
+        )
+      }
 
       return NextResponse.json({ idMessage: live.waMessageId || msgId })
     } catch {
       return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 })
+    }
+  }
+
+  if (method === 'sendFileByUpload') {
+    try {
+      const form = await request.formData()
+      const rawChatId = String(form.get('chatId') || '').trim()
+      const file = form.get('file')
+      const fileName = form.get('fileName') ? String(form.get('fileName')) : undefined
+      const caption = form.get('caption') ? String(form.get('caption')) : undefined
+
+      if (!rawChatId || !(file instanceof File)) {
+        return NextResponse.json(
+          { error: 'chatId and file (multipart upload) are required' },
+          { status: 400 }
+        )
+      }
+
+      const targetJid = normalizeWhatsAppJid(rawChatId)
+      const buffer = Buffer.from(await file.arrayBuffer())
+      const live = await sendLiveWhatsAppMediaBuffer(instance.id, targetJid, buffer, {
+        mimeType: file.type || null,
+        fileName: fileName || file.name || 'attachment',
+        caption,
+      })
+
+      const now = new Date().toISOString()
+      const chat = upsertInstanceChat({
+        instanceId: instance.id,
+        jid: targetJid,
+        updatedAt: now,
+      })
+      const msgId = `msg-${Date.now()}`
+      const newMessage = {
+        id: msgId,
+        instance_id: instance.id,
+        chat_id: chat.id,
+        type: (live.mediaType || 'document') as 'image' | 'video' | 'audio' | 'document',
+        direction: 'outgoing' as const,
+        status: live.sent ? ('sent' as const) : ('failed' as const),
+        content: { body: caption || fileName || file.name, caption: caption || undefined, filename: fileName || file.name },
+        timestamp: now,
+        message_id_wa: live.waMessageId || null,
+        quoted_message_id: null,
+        media_url: null,
+        media_size: file.size,
+        media_mime_type: file.type || null,
+        error_message: live.sent ? null : live.error || 'Failed to upload/send file',
+        is_from_me: true,
+        created_at: now,
+        updated_at: now,
+      }
+      mockMessages.push(newMessage)
+      chat.last_message_id = msgId
+      await Promise.all([persistMessage(newMessage), persistChat(chat)])
+
+      if (!live.sent) {
+        return NextResponse.json(
+          {
+            error: live.error || 'Failed to send file',
+            idMessage: msgId,
+            status: 'failed',
+          },
+          { status: 503 }
+        )
+      }
+
+      return NextResponse.json({ idMessage: live.waMessageId || msgId })
+    } catch {
+      return NextResponse.json({ error: 'Invalid multipart upload payload' }, { status: 400 })
     }
   }
 

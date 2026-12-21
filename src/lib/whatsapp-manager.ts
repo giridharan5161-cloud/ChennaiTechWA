@@ -781,6 +781,60 @@ export async function createLiveWhatsAppGroup(
   }
 }
 
+async function resolveTargetJid(
+  sock: WASocket,
+  jid: string
+): Promise<{ ok: true; jid: string } | { ok: false; error: string }> {
+  let targetJid = normalizeWhatsAppJid(jid)
+  if (targetJid.endsWith('@s.whatsapp.net')) {
+    try {
+      const digits = targetJid.split('@')[0]
+      const check = await withTimeout(sock.onWhatsApp(digits), 4000, 'WhatsApp number check')
+      const hit = check?.[0]
+      if (hit && hit.exists === false) {
+        return { ok: false, error: `Number +${digits} is not registered on WhatsApp` }
+      }
+      if (hit?.jid) {
+        targetJid = hit.jid
+      }
+    } catch {
+      // proceed with normalized JID if onWhatsApp lookup times out
+    }
+  }
+  return { ok: true, jid: targetJid }
+}
+
+function resolveMediaKind(
+  mimeType?: string | null,
+  fileName?: string | null,
+  url?: string | null
+): 'image' | 'video' | 'audio' | 'document' {
+  const mime = (mimeType || '').toLowerCase()
+  if (mime.startsWith('image/')) return 'image'
+  if (mime.startsWith('video/')) return 'video'
+  if (mime.startsWith('audio/')) return 'audio'
+
+  const ref = `${fileName || ''} ${url || ''}`.toLowerCase()
+  if (/\.(png|jpe?g|webp|gif|bmp)(\?|$|\s)/.test(ref)) return 'image'
+  if (/\.(mp4|mov|mkv|webm|3gp)(\?|$|\s)/.test(ref)) return 'video'
+  if (/\.(mp3|ogg|wav|m4a|opus)(\?|$|\s)/.test(ref)) return 'audio'
+  return 'document'
+}
+
+function guessMimeType(kind: 'image' | 'video' | 'audio' | 'document', fileName?: string | null): string {
+  const lower = (fileName || '').toLowerCase()
+  if (lower.endsWith('.png')) return 'image/png'
+  if (lower.endsWith('.webp')) return 'image/webp'
+  if (lower.endsWith('.gif')) return 'image/gif'
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg'
+  if (lower.endsWith('.mp4')) return 'video/mp4'
+  if (lower.endsWith('.pdf')) return 'application/pdf'
+  if (kind === 'image') return 'image/jpeg'
+  if (kind === 'video') return 'video/mp4'
+  if (kind === 'audio') return 'audio/ogg; codecs=opus'
+  return 'application/octet-stream'
+}
+
 export async function sendLiveWhatsAppMessage(
   instanceId: string,
   jid: string,
@@ -790,38 +844,76 @@ export async function sendLiveWhatsAppMessage(
   if (!sock) {
     return { sent: false, waMessageId: null, error: 'WhatsApp session is not connected. Re-scan QR or wait for reconnect.' }
   }
-  let targetJid = normalizeWhatsAppJid(jid)
-  if (targetJid.endsWith('@s.whatsapp.net')) {
-    try {
-      const digits = targetJid.split('@')[0]
-      const check = await withTimeout(sock.onWhatsApp(digits), 4000, 'WhatsApp number check')
-      const hit = check?.[0]
-      if (hit && hit.exists === false) {
-        return {
-          sent: false,
-          waMessageId: null,
-          error: `Number +${digits} is not registered on WhatsApp`,
-        }
-      }
-      if (hit?.jid) {
-        targetJid = hit.jid
-      }
-    } catch {
-      // proceed with normalized JID if onWhatsApp lookup times out
-    }
+  const target = await resolveTargetJid(sock, jid)
+  if (!target.ok) {
+    return { sent: false, waMessageId: null, error: target.error }
   }
   try {
     const sent = await withTimeout(
-      sock.sendMessage(targetJid, { text }),
+      sock.sendMessage(target.jid, { text }),
       12000,
       'WhatsApp sendMessage'
     )
-    return { sent: true, waMessageId: sent?.key?.id || null, jid: targetJid }
+    return { sent: true, waMessageId: sent?.key?.id || null, jid: target.jid }
   } catch (err) {
     return {
       sent: false,
       waMessageId: null,
       error: err instanceof Error ? err.message : 'Failed to send WhatsApp message',
+    }
+  }
+}
+
+export async function sendLiveWhatsAppMediaBuffer(
+  instanceId: string,
+  jid: string,
+  buffer: Buffer,
+  options: {
+    mimeType?: string | null
+    fileName?: string | null
+    caption?: string | null
+    type?: string | null
+  } = {}
+): Promise<{ sent: boolean; waMessageId?: string | null; jid?: string; mediaType?: 'image' | 'video' | 'audio' | 'document'; error?: string }> {
+  const sock = await getOpenSocket(instanceId)
+  if (!sock) {
+    return { sent: false, waMessageId: null, error: 'WhatsApp session is not connected. Re-scan QR or wait for reconnect.' }
+  }
+  const target = await resolveTargetJid(sock, jid)
+  if (!target.ok) {
+    return { sent: false, waMessageId: null, error: target.error }
+  }
+
+  const explicitType = options.type === 'image' || options.type === 'video' || options.type === 'audio' || options.type === 'document'
+    ? options.type
+    : null
+  const kind = explicitType || resolveMediaKind(options.mimeType, options.fileName)
+  const mimetype = (options.mimeType && options.mimeType.trim()) || guessMimeType(kind, options.fileName)
+  const caption = options.caption?.trim() ? options.caption.trim() : undefined
+  const fileName = options.fileName?.trim() || (kind === 'image' ? 'image.jpg' : 'document')
+
+  const payload =
+    kind === 'image'
+      ? { image: buffer, mimetype, ...(caption ? { caption } : {}) }
+      : kind === 'video'
+        ? { video: buffer, mimetype, ...(caption ? { caption } : {}) }
+        : kind === 'audio'
+          ? { audio: buffer, mimetype }
+          : { document: buffer, fileName, mimetype, ...(caption ? { caption } : {}) }
+
+  try {
+    const sent = await withTimeout(
+      sock.sendMessage(target.jid, payload),
+      25000,
+      'WhatsApp media send'
+    )
+    return { sent: true, waMessageId: sent?.key?.id || null, jid: target.jid, mediaType: kind }
+  } catch (err) {
+    return {
+      sent: false,
+      waMessageId: null,
+      mediaType: kind,
+      error: err instanceof Error ? err.message : 'Failed to send WhatsApp attachment',
     }
   }
 }
@@ -832,35 +924,40 @@ export async function sendLiveWhatsAppFileByUrl(
   fileUrl: string,
   fileName?: string,
   caption?: string
-): Promise<{ sent: boolean; waMessageId?: string | null; jid?: string; error?: string }> {
-  const sock = await getOpenSocket(instanceId)
-  if (!sock) {
-    return { sent: false, waMessageId: null, error: 'WhatsApp session is not connected' }
-  }
-  const targetJid = normalizeWhatsAppJid(jid)
-  const lower = fileUrl.toLowerCase()
+): Promise<{ sent: boolean; waMessageId?: string | null; jid?: string; mediaType?: 'image' | 'video' | 'audio' | 'document'; error?: string }> {
+  let fetchedBuffer: Buffer | null = null
+  let contentType: string | null = null
+
   try {
-    const payload = lower.match(/\.(png|jpe?g|webp|gif)(\?|$)/)
-      ? { image: { url: fileUrl }, caption }
-      : lower.match(/\.(mp4|mov|mkv)(\?|$)/)
-        ? { video: { url: fileUrl }, caption }
-        : {
-            document: { url: fileUrl },
-            fileName: fileName || 'document',
-            mimetype: 'application/octet-stream',
-            caption,
-          }
-    const sent = await withTimeout(
-      sock.sendMessage(targetJid, payload),
-      15000,
-      'WhatsApp sendFileByUrl'
-    )
-    return { sent: true, waMessageId: sent?.key?.id || null, jid: targetJid }
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 15000)
+    try {
+      const res = await fetch(fileUrl, { signal: controller.signal })
+      if (!res.ok) {
+        return {
+          sent: false,
+          waMessageId: null,
+          error: `Failed to download media URL (HTTP ${res.status})`,
+        }
+      }
+      contentType = res.headers.get('content-type')?.split(';')[0]?.trim() || null
+      fetchedBuffer = Buffer.from(await res.arrayBuffer())
+    } finally {
+      clearTimeout(timer)
+    }
   } catch (err) {
     return {
       sent: false,
       waMessageId: null,
-      error: err instanceof Error ? err.message : 'Failed to send WhatsApp file',
+      error: err instanceof Error ? `Could not fetch media URL: ${err.message}` : 'Could not fetch media URL',
     }
   }
+
+  const resolvedKind = resolveMediaKind(contentType, fileName, fileUrl)
+  return sendLiveWhatsAppMediaBuffer(instanceId, jid, fetchedBuffer, {
+    mimeType: contentType,
+    fileName: fileName || fileUrl.split('?')[0].split('/').pop() || undefined,
+    caption,
+    type: resolvedKind,
+  })
 }
