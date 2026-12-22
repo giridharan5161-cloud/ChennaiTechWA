@@ -24,12 +24,14 @@ import {
   usePostgresAuthState,
 } from '@/lib/baileys-pg-auth'
 import {
+  clearInstanceRuntimeDataFromDb,
   ensureStoreHydrated,
   persistChat,
   persistGroup,
   persistInstance,
   persistMessage,
   persistWebhookItem,
+  pruneStaleGroupsInDb,
 } from '@/lib/persistence'
 import type { Group, MessageType } from '@/types'
 
@@ -175,6 +177,21 @@ function extractMessageInfo(msg: {
   return { type: 'text', body: '' }
 }
 
+function removeWhere<T>(arr: T[], predicate: (item: T) => boolean): void {
+  for (let i = arr.length - 1; i >= 0; i--) {
+    if (predicate(arr[i])) arr.splice(i, 1)
+  }
+}
+
+async function clearInstanceRuntimeData(instanceId: string): Promise<void> {
+  groupSyncTimestamps.delete(instanceId)
+  removeWhere(mockGroups, (g) => g.instance_id === instanceId)
+  removeWhere(mockChats, (c) => c.instance_id === instanceId)
+  removeWhere(mockMessages, (m) => m.instance_id === instanceId)
+  removeWhere(mockWebhookQueue, (w) => w.instance_id === instanceId)
+  await clearInstanceRuntimeDataFromDb(instanceId)
+}
+
 function notifyWaiters(entry: LiveSessionEntry, result: QrWaitResult) {
   const list = entry.waiters.splice(0, entry.waiters.length)
   for (const resolve of list) {
@@ -286,6 +303,12 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
       const formattedPhone = phoneDigits ? `+${phoneDigits}` : null
       const waName = sock.user?.name || 'WhatsApp Connected'
 
+      const existingInst = mockInstances.find((i) => i.id === instanceId)
+      const previousPhone = existingInst?.phone_number || null
+      if (previousPhone && formattedPhone && previousPhone !== formattedPhone) {
+        await clearInstanceRuntimeData(instanceId)
+      }
+
       updateMockInstance(instanceId, {
         status: 'authorized',
         qr_code: null,
@@ -317,6 +340,7 @@ async function startSocket(instanceId: string): Promise<LiveSessionEntry> {
       if (statusCode === DisconnectReason.loggedOut) {
         fs.rmSync(sessionDir, { recursive: true, force: true })
         await clearPostgresAuthState(instanceId)
+        await clearInstanceRuntimeData(instanceId)
         entry.status = 'disconnected'
         entry.qrString = null
         entry.qrDataUrl = null
@@ -629,6 +653,7 @@ export async function disconnectLiveSession(instanceId: string): Promise<void> {
   sessions.delete(instanceId)
   fs.rmSync(getSessionDir(instanceId), { recursive: true, force: true })
   await clearPostgresAuthState(instanceId)
+  await clearInstanceRuntimeData(instanceId)
 }
 
 export async function rebootLiveSession(instanceId: string): Promise<QrWaitResult> {
@@ -691,9 +716,11 @@ export async function syncLiveWhatsAppGroups(
     groupSyncTimestamps.set(instanceId, Date.now())
     const now = new Date().toISOString()
     const fetched: Group[] = []
+    const activeJids = new Set<string>()
 
     for (const meta of Object.values(metadataMap)) {
       if (!meta?.id) continue
+      activeJids.add(meta.id)
       const participants = (meta.participants || []).map((p) => ({
         jid: p.id,
         name: p.name || p.notify || p.id.split('@')[0],
@@ -736,6 +763,20 @@ export async function syncLiveWhatsAppGroups(
 
       fetched.push(groupObj)
     }
+
+    // Prune stale groups/group chats belonging to a previous WhatsApp number or left groups
+    removeWhere(
+      mockGroups,
+      (g) => g.instance_id === instanceId && !activeJids.has(g.jid)
+    )
+    removeWhere(
+      mockChats,
+      (c) =>
+        c.instance_id === instanceId &&
+        (c.is_group || c.jid.endsWith('@g.us')) &&
+        !activeJids.has(c.jid)
+    )
+    await pruneStaleGroupsInDb(instanceId, Array.from(activeJids))
 
     return fetched
   } catch {

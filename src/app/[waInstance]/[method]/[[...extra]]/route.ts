@@ -73,7 +73,7 @@ export async function GET(request: NextRequest, { params }: RouteParams) {
 
   if (method === 'getChats' || method === 'getContacts') {
     try {
-      await syncLiveWhatsAppGroups(instance.id)
+      await syncLiveWhatsAppGroups(instance.id, { force: true })
     } catch {
       // continue with cached chats/groups
     }

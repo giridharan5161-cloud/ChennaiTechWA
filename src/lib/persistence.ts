@@ -144,8 +144,60 @@ export async function deleteInstanceFromDb(instanceId: string): Promise<void> {
   if (!pool) return
   try {
     await ensureDatabaseSchema()
-    await pool.query('DELETE FROM ctwa_instances WHERE id = $1', [instanceId])
-    await pool.query('DELETE FROM ctwa_baileys_auth WHERE instance_id = $1', [instanceId])
+    await Promise.all([
+      pool.query('DELETE FROM ctwa_messages WHERE instance_id = $1', [instanceId]),
+      pool.query('DELETE FROM ctwa_chats WHERE instance_id = $1', [instanceId]),
+      pool.query('DELETE FROM ctwa_groups WHERE instance_id = $1', [instanceId]),
+      pool.query('DELETE FROM ctwa_webhooks WHERE instance_id = $1', [instanceId]),
+      pool.query('DELETE FROM ctwa_baileys_auth WHERE instance_id = $1', [instanceId]),
+      pool.query('DELETE FROM ctwa_instances WHERE id = $1', [instanceId]),
+    ])
+  } catch {
+    // ignore
+  }
+}
+
+export async function clearInstanceRuntimeDataFromDb(instanceId: string): Promise<void> {
+  const pool = getPool()
+  if (!pool) return
+  try {
+    await ensureDatabaseSchema()
+    await Promise.all([
+      pool.query('DELETE FROM ctwa_messages WHERE instance_id = $1', [instanceId]),
+      pool.query('DELETE FROM ctwa_chats WHERE instance_id = $1', [instanceId]),
+      pool.query('DELETE FROM ctwa_groups WHERE instance_id = $1', [instanceId]),
+      pool.query('DELETE FROM ctwa_webhooks WHERE instance_id = $1', [instanceId]),
+    ])
+  } catch {
+    // ignore
+  }
+}
+
+export async function pruneStaleGroupsInDb(
+  instanceId: string,
+  activeGroupJids: string[]
+): Promise<void> {
+  const pool = getPool()
+  if (!pool) return
+  try {
+    await ensureDatabaseSchema()
+    if (activeGroupJids.length === 0) {
+      await Promise.all([
+        pool.query('DELETE FROM ctwa_groups WHERE instance_id = $1', [instanceId]),
+        pool.query("DELETE FROM ctwa_chats WHERE instance_id = $1 AND jid LIKE '%@g.us'", [instanceId]),
+      ])
+    } else {
+      await Promise.all([
+        pool.query(
+          'DELETE FROM ctwa_groups WHERE instance_id = $1 AND NOT (jid = ANY($2::text[]))',
+          [instanceId, activeGroupJids]
+        ),
+        pool.query(
+          "DELETE FROM ctwa_chats WHERE instance_id = $1 AND jid LIKE '%@g.us' AND NOT (jid = ANY($2::text[]))",
+          [instanceId, activeGroupJids]
+        ),
+      ])
+    }
   } catch {
     // ignore
   }
