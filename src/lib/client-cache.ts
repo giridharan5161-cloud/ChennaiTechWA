@@ -12,3 +12,7 @@ export function setClientCache<T>(key: string, value: T): void {
 export function deleteClientCache(key: string): void {
   cache.delete(key)
 }
+
+export function clearAllClientCache(): void {
+  cache.clear()
+}

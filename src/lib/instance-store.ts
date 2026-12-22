@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { mockInstances } from '@/lib/mock-data'
+import { DEMO_INSTANCE_IDS, mockInstances } from '@/lib/mock-data'
 import type { Instance } from '@/types'
 
 const STORE_DIR = path.join(process.cwd(), '.wa-sessions')
@@ -22,6 +22,7 @@ export function loadInstancesFromDisk(): void {
 
     for (const item of saved as Instance[]) {
       if (!item?.id || !item?.id_instance || !item?.token) continue
+      if (DEMO_INSTANCE_IDS.has(item.id)) continue
       const existingIdx = mockInstances.findIndex((i) => i.id === item.id)
       if (existingIdx === -1) {
         mockInstances.unshift(item)

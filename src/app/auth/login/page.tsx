@@ -15,6 +15,7 @@ function LoginForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const callbackUrl = searchParams.get('callbackUrl') || '/dashboard'
+  const signedOutReason = searchParams.get('reason')
   const [showPassword, setShowPassword] = React.useState(false)
   const [error, setError] = React.useState('')
 
@@ -42,6 +43,11 @@ function LoginForm() {
         setError(json.error || 'Invalid credentials')
         return
       }
+      try {
+        localStorage.setItem('ctwa_last_activity', String(Date.now()))
+      } catch {
+        // ignore storage errors
+      }
       router.push(callbackUrl)
       router.refresh()
     } catch {
@@ -64,6 +70,12 @@ function LoginForm() {
           <CardDescription>Sign in to your ChennaiTechWA account</CardDescription>
         </CardHeader>
         <CardContent>
+          {signedOutReason === 'idle' && !error && (
+            <div className="mb-4 flex items-center gap-2 rounded-md bg-warning/15 border border-warning/30 p-3 text-sm text-text" role="status">
+              <AlertCircle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+              <span>You were signed out after 15 minutes of inactivity. Please sign in again.</span>
+            </div>
+          )}
           {error && (
             <div className="mb-4 flex items-center gap-2 rounded-md bg-danger-light p-3 text-sm text-danger" role="alert">
               <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />

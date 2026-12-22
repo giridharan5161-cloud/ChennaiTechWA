@@ -1,6 +1,7 @@
 import { ensureDatabaseSchema, getPool, isDatabaseEnabled } from '@/lib/db'
 import { loadInstancesFromDisk, saveInstancesToDisk } from '@/lib/instance-store'
 import {
+  DEMO_INSTANCE_IDS,
   mockChats,
   mockGroups,
   mockInstances,
@@ -39,6 +40,16 @@ export async function ensureStoreHydrated(): Promise<void> {
       const pool = getPool()
       if (!pool) return
 
+      // Safely remove only the 3 old sample/demo instances; real instances (inst-<timestamp>) stay untouched
+      const demoIds = Array.from(DEMO_INSTANCE_IDS)
+      await Promise.all([
+        pool.query('DELETE FROM ctwa_messages WHERE instance_id = ANY($1::text[])', [demoIds]),
+        pool.query('DELETE FROM ctwa_chats WHERE instance_id = ANY($1::text[])', [demoIds]),
+        pool.query('DELETE FROM ctwa_groups WHERE instance_id = ANY($1::text[])', [demoIds]),
+        pool.query('DELETE FROM ctwa_webhooks WHERE instance_id = ANY($1::text[])', [demoIds]),
+        pool.query('DELETE FROM ctwa_instances WHERE id = ANY($1::text[])', [demoIds]),
+      ])
+
       const [usersRes, instancesRes, chatsRes, msgsRes, groupsRes, webhooksRes] = await Promise.all([
         pool.query<{ data: StoredUser }>('SELECT data FROM ctwa_users'),
         pool.query<{ data: Instance }>('SELECT data FROM ctwa_instances ORDER BY updated_at DESC'),
@@ -64,14 +75,10 @@ export async function ensureStoreHydrated(): Promise<void> {
         mergeById(mockUsers, mergedUsers)
       }
 
-      const dbInstances = instancesRes.rows.map((r) => r.data)
-      if (dbInstances.length === 0) {
-        for (const inst of mockInstances) {
-          await persistInstance(inst)
-        }
-      } else {
-        mergeById(mockInstances, dbInstances)
-      }
+      const dbInstances = instancesRes.rows
+        .map((r) => r.data)
+        .filter((inst) => inst?.id && !DEMO_INSTANCE_IDS.has(inst.id))
+      mockInstances.splice(0, mockInstances.length, ...dbInstances)
 
       mergeById(mockChats, chatsRes.rows.map((r) => r.data))
       // messages come DESC from query; reverse so ascending timeline order stays intact
