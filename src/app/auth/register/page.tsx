@@ -11,6 +11,8 @@ import { Label } from '@/components/ui/label'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 
+const ALLOW_SIGNUP = process.env.NEXT_PUBLIC_ALLOW_SIGNUP === 'true'
+
 function RegisterForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -45,6 +47,33 @@ function RegisterForm() {
     } catch {
       setError('Something went wrong. Please try again.')
     }
+  }
+
+  if (!ALLOW_SIGNUP) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-bg px-4 py-12">
+        <Card className="w-full max-w-md text-center">
+          <CardHeader>
+            <div className="mx-auto mb-4 h-16 w-16 overflow-hidden rounded-xl border border-border bg-white shadow-sm">
+              <img
+                src="/ChennaiTechLogo.jpeg"
+                alt="ChennaiTechWA logo"
+                className="h-full w-full object-cover"
+              />
+            </div>
+            <CardTitle className="text-2xl">Registration Disabled</CardTitle>
+            <CardDescription>
+              Public account creation is currently disabled. Please contact your administrator.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button asChild className="w-full">
+              <Link href="/auth/login">Back to Sign in</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    )
   }
 
   return (

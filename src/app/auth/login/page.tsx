@@ -11,6 +11,8 @@ import { Label } from '@/components/ui/label'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 
+const ALLOW_SIGNUP = process.env.NEXT_PUBLIC_ALLOW_SIGNUP === 'true'
+
 function LoginForm() {
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -128,15 +130,17 @@ function LoginForm() {
             </Button>
           </form>
         </CardContent>
-        <CardFooter className="flex flex-col space-y-4">
-          <Separator />
-          <p className="text-center text-sm text-text-muted">
-            Don&apos;t have an account?{' '}
-            <Link href="/auth/register" className="font-medium text-accent hover:underline">
-              Create account
-            </Link>
-          </p>
-        </CardFooter>
+        {ALLOW_SIGNUP && (
+          <CardFooter className="flex flex-col space-y-4">
+            <Separator />
+            <p className="text-center text-sm text-text-muted">
+              Don&apos;t have an account?{' '}
+              <Link href="/auth/register" className="font-medium text-accent hover:underline">
+                Create account
+              </Link>
+            </p>
+          </CardFooter>
+        )}
       </Card>
     </div>
   )

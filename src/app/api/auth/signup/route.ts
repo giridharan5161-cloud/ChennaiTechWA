@@ -3,6 +3,12 @@ import { mockUser, mockUsers } from '@/lib/mock-data'
 import { ensureStoreHydrated, persistUser } from '@/lib/persistence'
 
 export async function POST(request: NextRequest) {
+  if (process.env.NEXT_PUBLIC_ALLOW_SIGNUP !== 'true') {
+    return NextResponse.json(
+      { error: 'Public registration is currently disabled' },
+      { status: 403 }
+    )
+  }
   await ensureStoreHydrated()
   try {
     const body = await request.json()
